@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   bootstrapSeedSchema,
@@ -9,6 +10,7 @@ import {
   buildPostgresUrl,
   generateSecretHex,
   readDesktopEnvFile,
+  readSetupState,
   writeDesktopEnvFile,
   writeSetupState,
   type DesktopSetupState,
@@ -19,8 +21,19 @@ import {
   restrictDirectoryAcl,
   type DesktopPaths,
 } from './paths';
-import { allocateDesktopPorts, type AllocatedDesktopPorts } from './port-allocator';
-import { ensureDatabase, initializeCluster, startCluster } from './postgres-manager';
+import {
+  allocateDesktopPorts,
+  type AllocateDesktopPortsOptions,
+  type AllocatedDesktopPorts,
+} from './port-allocator';
+import {
+  ensureDatabase,
+  initializeCluster,
+  isClusterInitialized,
+  readRunningClusterPort,
+  startCluster,
+  stopCluster,
+} from './postgres-manager';
 import {
   setupLmStudioIntegration,
   type LmStudioProfileId,
@@ -93,7 +106,11 @@ export interface ProvisioningOutcome {
 
 export interface ProvisioningDeps {
   readonly restrictAcl: (dirPath: string) => Promise<void>;
-  readonly allocatePorts: () => Promise<AllocatedDesktopPorts>;
+  readonly allocatePorts: (preferred?: AllocateDesktopPortsOptions) => Promise<AllocatedDesktopPorts>;
+  readonly stopPostgres: (params: {
+    readonly pgBinDir: string;
+    readonly pgDataDir: string;
+  }) => Promise<void>;
   readonly initPostgres: (params: {
     readonly pgBinDir: string;
     readonly pgDataDir: string;
@@ -145,7 +162,8 @@ export function createDefaultProvisioningDeps(
 ): ProvisioningDeps {
   return {
     restrictAcl: restrictDirectoryAcl,
-    allocatePorts: () => allocateDesktopPorts(),
+    allocatePorts: (preferred) => allocateDesktopPorts(preferred),
+    stopPostgres: (params) => stopCluster(params),
     initPostgres: (params) => initializeCluster(params),
     startPostgres: (params) => startCluster(params),
     ensureDatabase: (params) => ensureDatabase(params),
@@ -214,13 +232,59 @@ export async function runInitialProvisioning(
 
   emit({ stepId: 'secrets', status: 'running', message: 'Generating per-install cryptographic keys...' });
   const existingEnv = readDesktopEnvFile(paths.desktopEnvPath);
+  const existingSetup = readSetupState(paths.setupStatePath);
+
+  // If a prior first-run setup failed after `initdb` before saving credentials
+  // (e.g. upgrading from an interrupted pre-v0.2.4 setup), pgdata holds an
+  // unrecoverable random superuser password and zero user data. Reset it safely
+  // ONLY when neither `desktop.env` nor `setup-state.json` exists.
+  if (!existingEnv && !existingSetup && isClusterInitialized(paths.pgDataDir)) {
+    await deps.stopPostgres({ pgBinDir: paths.postgresBinDir, pgDataDir: paths.pgDataDir }).catch(() => {});
+    fs.rmSync(paths.pgDataDir, { recursive: true, force: true });
+  }
+
   const adminDbPassword =
     extractPasswordFromUrl(existingEnv?.MIGRATION_DATABASE_URL) ?? generateSecretHex(24);
   const appDbPassword =
     extractPasswordFromUrl(existingEnv?.DATABASE_URL) ?? generateSecretHex(24);
   const jwtAccessSecret = existingEnv?.JWT_ACCESS_SECRET || generateSecretHex(32);
   const modelKeyEncryptionKey = existingEnv?.MODEL_KEY_ENCRYPTION_KEY || generateSecretHex(32);
-  const ports = await deps.allocatePorts();
+
+  const runningPgPort = readRunningClusterPort(paths.pgDataDir);
+  const ports = await deps.allocatePorts({
+    pgPort: runningPgPort ?? undefined,
+    reusePgPort: runningPgPort ?? undefined,
+    lanAccessEnabled: submission.enableLanAccess ?? true,
+  });
+
+  // Persist DB credentials and cryptographic secrets BEFORE `initdb` so any retry
+  // after a mid-setup failure reuses the exact same cluster passwords.
+  const ocrBundled = isTesseractBundled(paths);
+  const ocrEnabled = submission.enableOcr && ocrBundled;
+  const bootstrapEnvMap = buildDesktopEnv({
+    apiPort: ports.apiPort,
+    webPort: ports.webPort,
+    webInternalPort: ports.webInternalPort,
+    pgPort: ports.pgPort,
+    lanAccessEnabled: submission.enableLanAccess ?? true,
+    dbName: DB_NAME,
+    adminDbUser: ADMIN_DB_USER,
+    adminDbPassword,
+    appDbUser: APP_DB_USER,
+    appDbPassword,
+    jwtAccessSecret,
+    modelKeyEncryptionKey,
+    adminEmails: existingEnv?.ADMIN_EMAILS
+      ? existingEnv.ADMIN_EMAILS.split(',').map((e) => e.trim()).filter(Boolean)
+      : [],
+    uploadDir: paths.uploadsDir,
+    tmpDir: paths.tmpDir,
+    tesseractPath: ocrEnabled ? paths.tesseractExePath : null,
+    tessdataDir: ocrEnabled ? paths.tessdataDir : null,
+    lmStudio: { enabled: false, port: submission.lmStudio.port, autoStart: false },
+  });
+  writeDesktopEnvFile(paths.desktopEnvPath, bootstrapEnvMap);
+
   emit({
     stepId: 'secrets',
     status: 'done',
@@ -341,8 +405,6 @@ export async function runInitialProvisioning(
   });
 
   emit({ stepId: 'config', status: 'running', message: 'Writing protected desktop configuration...' });
-  const ocrBundled = isTesseractBundled(paths);
-  const ocrEnabled = submission.enableOcr && ocrBundled;
   const mergedAdminEmails = [
     ...new Set([
       ...(existingEnv?.ADMIN_EMAILS ? existingEnv.ADMIN_EMAILS.split(',').map((e) => e.trim()).filter(Boolean) : []),

@@ -32,8 +32,16 @@ describe('provisioning-service', () => {
         calls.push('restrictAcl');
       },
       allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000, webInternalPort: 13002 }),
+      stopPostgres: async () => {
+        calls.push('stopPostgres');
+      },
       initPostgres: async () => {
         calls.push('initPostgres');
+        assert.equal(
+          fs.existsSync(paths.desktopEnvPath),
+          true,
+          'desktop.env credentials must be persisted BEFORE initdb so retries keep the same DB password',
+        );
       },
       startPostgres: async () => {
         calls.push('startPostgres');
@@ -161,6 +169,7 @@ describe('provisioning-service', () => {
     const deps: ProvisioningDeps = {
       restrictAcl: async () => {},
       allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000, webInternalPort: 13002 }),
+      stopPostgres: async () => {},
       initPostgres: async () => {},
       startPostgres: async () => {},
       ensureDatabase: async () => {},
@@ -233,6 +242,142 @@ describe('provisioning-service', () => {
 
       assert.match(outcome.lmStudioWarning ?? '', /Network offline/);
       assert.equal(outcome.seedResult.lmStudioConfigured, false);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('recovers from orphaned pgdata (no desktop.env and no setup-state) and reuses live Postgres port on retry', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'luxtax-prov-retry-'));
+    const paths = resolveDesktopPaths({
+      isPackaged: false,
+      resourcesDir: path.join(tempRoot, 'resources'),
+      userDataRoot: path.join(tempRoot, 'data'),
+    });
+
+    // Simulate broken previous attempt (e.g. v0.2.3): PG_VERSION exists, no desktop.env, no setup-state.json
+    fs.mkdirSync(paths.pgDataDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.pgDataDir, 'PG_VERSION'), '18\n', 'utf8');
+
+    let stoppedOrphan = false;
+    let initCalledWithCleanDir = false;
+    let firstAdminPassword = '';
+    let retryAdminPassword = '';
+    let observedReusePort: number | undefined;
+    let migrationAttempt = 0;
+
+    const deps: ProvisioningDeps = {
+      restrictAcl: async () => {},
+      allocatePorts: async (preferred) => {
+        observedReusePort = preferred?.reusePgPort;
+        return {
+          pgPort: preferred?.reusePgPort ?? 55432,
+          apiPort: 13001,
+          webPort: 13000,
+          webInternalPort: 13002,
+        };
+      },
+      stopPostgres: async () => {
+        stoppedOrphan = true;
+      },
+      initPostgres: async (params) => {
+        if (!firstAdminPassword) {
+          initCalledWithCleanDir = !fs.existsSync(path.join(params.pgDataDir, 'PG_VERSION'));
+          firstAdminPassword = params.password;
+          fs.mkdirSync(params.pgDataDir, { recursive: true });
+          fs.writeFileSync(path.join(params.pgDataDir, 'PG_VERSION'), '18\n', 'utf8');
+        } else {
+          retryAdminPassword = params.password;
+        }
+      },
+      startPostgres: async (params) => {
+        // Simulate live running Postgres writing postmaster.pid on params.port
+        fs.writeFileSync(
+          path.join(params.pgDataDir, 'postmaster.pid'),
+          `${process.pid}\n${params.pgDataDir}\n1700000000\n${params.port}\n127.0.0.1\n`,
+          'utf8',
+        );
+      },
+      ensureDatabase: async () => {},
+      runMigrations: async () => {
+        migrationAttempt += 1;
+        if (migrationAttempt === 1) {
+          throw new Error('Simulated transient migration failure on attempt 1');
+        }
+        return { applied: ['20261108000000_init'], skipped: [], total: 23 };
+      },
+      setupLmStudio: async () => {
+        throw new Error('should not run');
+      },
+      runSeed: async () => ({
+        preset: 'TAXPAYER_SINGLE',
+        accounts: [
+          {
+            id: 'u-1',
+            email: 'user@example.lu',
+            firstName: 'Jean',
+            lastName: 'Dupont',
+            isAdmin: false,
+            householdRole: 'PRIMARY_FILER',
+            householdId: 'hh-1',
+          },
+        ],
+        households: [{ id: 'hh-1', name: 'Dupont Household', slug: 'dupont-household' }],
+        workspaces: [{ id: 'ws-1', householdId: 'hh-1', taxYear: 2025, taxClass: 'CLASS_1' }],
+        adminEmails: [],
+        lmStudioConfigured: false,
+        demoDataSeeded: false,
+      }),
+      startServices: async () => ({
+        apiBaseUrl: 'http://localhost:13000',
+        webBaseUrl: 'http://localhost:13000',
+        lanAccessEnabled: true,
+        lanUrls: [],
+      }),
+    };
+
+    const submission: SetupWizardSubmission = {
+      preset: 'TAXPAYER_SINGLE',
+      primaryUser: {
+        firstName: 'Jean',
+        lastName: 'Dupont',
+        email: 'user@example.lu',
+        password: 'StrongPassword2026!',
+        isAdmin: false,
+      },
+      household: {
+        name: 'Dupont Household',
+        taxYear: 2025,
+        taxClass: 'CLASS_1',
+        taxResidence: 'RESIDENT',
+      },
+      includeDemoData: false,
+      enableOcr: false,
+      lmStudio: {
+        enabled: false,
+        profile: 'compact-multimodal',
+        port: 1234,
+        autoStart: false,
+      },
+    };
+
+    try {
+      // Attempt 1: resets orphaned pgdata, persists desktop.env, fails at migrations while Postgres stays running on 55432
+      await assert.rejects(
+        () => runInitialProvisioning(paths, submission, '0.2.4', () => {}, deps),
+        /Simulated transient migration failure/,
+      );
+      assert.equal(stoppedOrphan, true, 'must stop orphaned cluster before resetting');
+      assert.equal(initCalledWithCleanDir, true, 'must reset orphaned pgdata with no saved credentials');
+      assert.equal(fs.existsSync(paths.desktopEnvPath), true, 'desktop.env must exist after attempt 1 failed');
+
+      // Attempt 2 (Retry Setup): must NOT wipe pgdata, must reuse live port 55432 and same DB password!
+      stoppedOrphan = false;
+      const outcome = await runInitialProvisioning(paths, submission, '0.2.4', () => {}, deps);
+      assert.equal(stoppedOrphan, false, 'must NOT reset pgdata once desktop.env holds valid credentials');
+      assert.equal(observedReusePort, 55432, 'must reuse live running Postgres port 55432 on retry');
+      assert.equal(retryAdminPassword, firstAdminPassword, 'retry must reuse exact same adminDbPassword');
+      assert.equal(outcome.setupState.ports.pg, 55432);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

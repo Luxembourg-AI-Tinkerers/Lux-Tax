@@ -15,16 +15,17 @@ files:
     filter:
       - "**/*"
 extraResources:
-  - from: .staged/api
-    to: api
-  - from: .staged/web
-    to: web
-  - from: .staged/postgres
-    to: postgres
-  - from: .staged/tesseract
-    to: tesseract
-  - from: .staged/assets
-    to: assets
+  # Copy from `.staged` instead of `.staged/api` / `.staged/web`:
+  # electron-builder's file filter unconditionally drops root `relative === "node_modules"`
+  # while preserving nested `api/node_modules` and `web/node_modules` (including `.prisma`).
+  - from: .staged
+    to: .
+    filter:
+      - "api/**/*"
+      - "web/**/*"
+      - "postgres/**/*"
+      - "tesseract/**/*"
+      - "assets/**/*"
 publish:
   provider: github
   owner: Luxembourg-AI-Tinkerers

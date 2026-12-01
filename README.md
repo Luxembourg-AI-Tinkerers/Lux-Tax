@@ -10,7 +10,7 @@
 [![Expo](https://img.shields.io/badge/Expo-v52-000020.svg)](https://expo.dev/)
 [![Electron](https://img.shields.io/badge/Electron-42-47848F.svg)](https://www.electronjs.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748.svg)](https://www.prisma.io/)
-[![Tests](https://img.shields.io/badge/tests-976%20collected-brightgreen.svg)](#testing--quality-assurance)
+[![Tests](https://img.shields.io/badge/tests-979%20collected-brightgreen.svg)](#testing--quality-assurance)
 
 A secure, collaborative personal income tax workspace for individuals and joint-filing households subject to Luxembourg Personal Income Tax (*Impôt sur le revenu des personnes physiques* — IRPP / *Administration des contributions directes* — ACD).
 
@@ -545,7 +545,7 @@ Measured on 2026-12-01 in this workspace:
 | API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **470 collected, 468 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
 | Mobile | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/mobile/test/*.spec.ts` | **134 / 134** |
 | Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **93 / 93** (React 19 `react-test-renderer`, same instance as the app) |
-| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run smoke-test` | **22 / 22** unit specs + **live staged end-to-end smoke test** under packaged `Lux-Tax.exe` (PostgreSQL + 23 migrations + seed + API + Next.js standalone) |
+| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run verify:packaged` | **25 / 25** unit specs + **isolated packaged E2E test** (copies `Lux-Tax.exe` outside the repo into `%TEMP%` and runs full provisioning, retry recovery, PostgreSQL + 23 migrations, Argon2id login, API, and Next.js standalone) |
 
 The root scripts:
 

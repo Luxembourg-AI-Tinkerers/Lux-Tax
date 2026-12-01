@@ -107,6 +107,32 @@ export async function initializeCluster(
   }
 }
 
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    return code === 'EPERM';
+  }
+}
+
+export function readRunningClusterPort(pgDataDir: string): number | null {
+  const pidPath = path.join(pgDataDir, 'postmaster.pid');
+  if (!fs.existsSync(pidPath)) return null;
+  try {
+    const lines = fs.readFileSync(pidPath, 'utf8').split(/\r?\n/);
+    const pid = Number(lines[0]?.trim());
+    if (!isProcessAlive(pid)) return null;
+    const port = Number(lines[3]?.trim());
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
+    return port;
+  } catch {
+    return null;
+  }
+}
+
 function removeStalePidIfDead(pgDataDir: string): void {
   const pidPath = path.join(pgDataDir, 'postmaster.pid');
   if (!fs.existsSync(pidPath)) return;
@@ -114,9 +140,7 @@ function removeStalePidIfDead(pgDataDir: string): void {
     const firstLine = fs.readFileSync(pidPath, 'utf8').split(/\r?\n/)[0]?.trim();
     const pid = Number(firstLine);
     if (!Number.isInteger(pid) || pid <= 0) return;
-    try {
-      process.kill(pid, 0);
-    } catch {
+    if (!isProcessAlive(pid)) {
       fs.unlinkSync(pidPath);
     }
   } catch {
@@ -134,9 +158,19 @@ export async function startCluster(
   runner: ProcessRunner = defaultProcessRunner,
 ): Promise<void> {
   const pgCtl = pgExecutable(params.pgBinDir, 'pg_ctl');
+  const pgIsReady = pgExecutable(params.pgBinDir, 'pg_isready');
   const status = await runner(pgCtl, ['-D', params.pgDataDir, 'status']);
   if (status.code === 0) {
-    return;
+    const runningPort = readRunningClusterPort(params.pgDataDir);
+    if (runningPort === params.port) {
+      const ready = await runner(pgIsReady, ['-h', '127.0.0.1', '-p', String(params.port)]);
+      if (ready.code === 0) {
+        return;
+      }
+    }
+    // Already running on a different port (e.g. after a previous setup attempt) or unresponsive:
+    // cleanly stop and restart bound to the requested loopback port.
+    await stopCluster({ pgBinDir: params.pgBinDir, pgDataDir: params.pgDataDir }, runner);
   }
 
   removeStalePidIfDead(params.pgDataDir);
@@ -156,7 +190,6 @@ export async function startCluster(
     throw new Error(`PostgreSQL failed to start (code ${startRes.code}): ${startRes.stderr || startRes.stdout}`);
   }
 
-  const pgIsReady = pgExecutable(params.pgBinDir, 'pg_isready');
   for (let attempt = 0; attempt < 25; attempt += 1) {
     const ready = await runner(pgIsReady, ['-h', '127.0.0.1', '-p', String(params.port)]);
     if (ready.code === 0) return;
