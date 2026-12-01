@@ -177,6 +177,16 @@ export class DesktopServiceSupervisor {
     return this.currentUrls;
   }
 
+  async restart(
+    paths: DesktopPaths,
+    envVars: Readonly<Record<string, string>>,
+  ): Promise<RunningServiceUrls> {
+    if (this.isRunning || this.apiProcess || this.webProcess) {
+      await this.stop();
+    }
+    return this.start(paths, envVars);
+  }
+
   async start(
     paths: DesktopPaths,
     envVars: Readonly<Record<string, string>>,

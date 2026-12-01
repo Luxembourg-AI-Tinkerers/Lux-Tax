@@ -95,14 +95,15 @@ const MODEL_PRESETS: readonly ModelPreset[] = [
   },
   {
     name: 'Local LM Studio (Vision & Text)',
-    displayName: 'LM Studio Local Vision (Qwen3-VL-4B)',
+    displayName: 'LM Studio Local Vision (Qwen3-VL)',
     providerType: 'LOCAL',
-    modelIdentifier: 'luxtax-vision',
+    modelIdentifier: 'qwen/qwen3-vl-4b',
     endpointUrl: 'http://127.0.0.1:1234/v1',
     capabilities: ['TEXT', 'VISION'],
     permittedDataClass: 'CUSTOMER_DOCUMENT',
     hostingRegion: 'EU_LOCAL',
-    description: 'Local offline vision & document extraction via LM Studio OpenAI-compatible server on 127.0.0.1:1234',
+    description:
+      'Local offline vision & document extraction via LM Studio on 127.0.0.1:1234. Use "luxtax-vision" (auto-configured by Setup Wizard) or any loaded LM Studio model key (e.g. qwen/qwen3-vl-4b, qwen/qwen3-vl-8b).',
   },
   {
     name: 'Local Ollama / vLLM',
@@ -273,6 +274,15 @@ export function AdminConsoleView() {
       permittedDataClass: preset.permittedDataClass,
       hostingRegion: preset.hostingRegion,
     }));
+    setModalTestResult(null);
+  };
+
+  const openLmStudioPresetModal = () => {
+    const lmStudioPreset = MODEL_PRESETS.find((p) => p.endpointUrl === 'http://127.0.0.1:1234/v1');
+    if (lmStudioPreset) {
+      handleApplyPreset(lmStudioPreset);
+    }
+    setShowRegisterModal(true);
     setModalTestResult(null);
   };
 
@@ -781,23 +791,39 @@ export function AdminConsoleView() {
                   Integrate public AI models (OpenAI, Anthropic, Mistral, Groq) or private local inferences with live health probes and data protection fences.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowRegisterModal(true);
-                  setModalTestResult(null);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Integrate AI Model</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!models.some((m) => m.providerType === 'LOCAL' && Boolean(m.endpointUrl)) && (
+                  <button
+                    type="button"
+                    onClick={openLmStudioPresetModal}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 shadow-2xs transition hover:bg-sky-100 dark:border-sky-700/70 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+                  >
+                    <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Connect LM Studio</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRegisterModal(true);
+                    setModalTestResult(null);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Integrate AI Model</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              {models.map((m) => {
+              {[...models]
+                .sort((a, b) => Number(Boolean(b.isCustom || b.endpointUrl)) - Number(Boolean(a.isCustom || a.endpointUrl)))
+                .map((m) => {
                 const probe = probeResults[m.id];
                 const isTesting = testingModelId === m.id;
+                const hasEndpoint = Boolean(m.endpointUrl);
+                const isBuiltInTemplate = !m.isCustom && !hasEndpoint;
 
                 return (
                   <div
@@ -812,7 +838,11 @@ export function AdminConsoleView() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100">{m.displayName}</h4>
-                          {m.isCustom && <StatusBadge tone="info">CUSTOM</StatusBadge>}
+                          {m.isCustom ? (
+                            <StatusBadge tone="info">CUSTOM</StatusBadge>
+                          ) : isBuiltInTemplate ? (
+                            <StatusBadge tone="neutral">TEMPLATE</StatusBadge>
+                          ) : null}
                         </div>
                         <p className="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
                           {m.modelIdentifier}
@@ -833,19 +863,21 @@ export function AdminConsoleView() {
                         </StatusBadge>
                         <StatusBadge
                           tone={
-                            m.status === 'ACTIVE'
+                            isBuiltInTemplate
+                              ? 'neutral'
+                              : m.status === 'ACTIVE'
                               ? 'success'
                               : m.status === 'CANARY'
                               ? 'warning'
                               : 'neutral'
                           }
                         >
-                          {m.status}
+                          {isBuiltInTemplate ? 'UNCONFIGURED' : m.status}
                         </StatusBadge>
                       </div>
                     </div>
 
-                    {m.endpointUrl && (
+                    {m.endpointUrl ? (
                       <div className="mt-2.5 break-all rounded-lg border border-slate-200 bg-white/80 p-2 font-mono text-[10px] text-slate-500 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-400">
                         <span className="font-semibold text-slate-600 dark:text-zinc-300">Endpoint: </span>
                         {m.endpointUrl}
@@ -855,6 +887,10 @@ export function AdminConsoleView() {
                           </span>
                         )}
                       </div>
+                    ) : (
+                      <p className="mt-2.5 rounded-lg border border-dashed border-slate-200 bg-white/60 px-2.5 py-2 text-[11px] text-slate-500 dark:border-zinc-700/70 dark:bg-zinc-950/40 dark:text-zinc-400">
+                        Built-in catalog placeholder with no HTTP endpoint. Connect LM Studio or add a model endpoint above, then assign it under Task Routes.
+                      </p>
                     )}
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -901,32 +937,55 @@ export function AdminConsoleView() {
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`h-2 w-2 rounded-full ${
-                            m.healthy ? 'bg-emerald-500' : 'bg-rose-500'
+                            isBuiltInTemplate
+                              ? 'bg-slate-400 dark:bg-zinc-500'
+                              : m.healthy
+                              ? 'bg-emerald-500'
+                              : 'bg-rose-500'
                           }`}
                         />
                         <span className="tabular-nums text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
-                          {m.healthy ? (m.latencyMs ? `Healthy (${m.latencyMs}ms)` : 'Healthy') : 'Degraded'}
+                          {isBuiltInTemplate
+                            ? 'No endpoint configured'
+                            : m.healthy
+                            ? m.latencyMs
+                              ? `Healthy (${m.latencyMs}ms)`
+                              : 'Healthy'
+                            : 'Degraded'}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handlePingModel(m)}
-                          disabled={isTesting}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                        >
-                          <Activity className="h-3 w-3" aria-hidden="true" />
-                          <span>{isTesting ? 'Probing...' : 'Ping Test'}</span>
-                        </button>
+                        {hasEndpoint ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePingModel(m)}
+                            disabled={isTesting}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            <Activity className="h-3 w-3" aria-hidden="true" />
+                            <span>{isTesting ? 'Probing...' : 'Ping Test'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={openLmStudioPresetModal}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 shadow-2xs transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+                          >
+                            <Cpu className="h-3 w-3" aria-hidden="true" />
+                            <span>Connect LM Studio</span>
+                          </button>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => handleToggleModelStatus(m)}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                        >
-                          {m.status === 'ACTIVE' ? 'Disable' : 'Activate'}
-                        </button>
+                        {m.isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleModelStatus(m)}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            {m.status === 'ACTIVE' ? 'Disable' : 'Activate'}
+                          </button>
+                        )}
 
                         {m.isCustom && (
                           <button

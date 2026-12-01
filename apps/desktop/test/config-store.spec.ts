@@ -66,7 +66,10 @@ describe('desktop config-store', () => {
     assert.equal(env.LUXTAX_WEB_INTERNAL_PORT, '13002');
     assert.equal(env.FRONTEND_URL, 'http://localhost:13000');
     assert.equal(env.ADMIN_EMAILS, 'admin@example.lu');
-    assert.equal(env.LOCAL_MODEL_ALLOWED_ORIGINS, 'http://127.0.0.1:1234,http://localhost:1234');
+    assert.equal(
+      env.LOCAL_MODEL_ALLOWED_ORIGINS,
+      'http://127.0.0.1:1234,http://localhost:1234,http://127.0.0.1:11434,http://localhost:11434',
+    );
     assert.equal(env.VISION_MODEL_TIMEOUT_MS, '90000');
     assert.equal(env.OCR_LANGUAGES, 'fra+eng+deu');
     assert.ok(env.DATABASE_URL.includes('luxtax_app'));
@@ -93,6 +96,12 @@ describe('desktop config-store', () => {
     assert.equal(lanEnv.TRUST_PROXY, '127.0.0.1');
     assert.equal(lanEnv.LUXTAX_LAN_ACCESS, 'true');
     assert.equal(lanEnv.CORS_ORIGINS, 'http://localhost:13000');
+    assert.equal(
+      lanEnv.LOCAL_MODEL_ALLOWED_ORIGINS,
+      'http://127.0.0.1:1234,http://localhost:1234,http://127.0.0.1:11434,http://localhost:11434',
+      'Desktop env must allow local LM Studio and Ollama loopback endpoints even when LM Studio was not enabled during setup',
+    );
+    assert.equal(lanEnv.VISION_MODEL_TIMEOUT_MS, '90000');
   });
 
   test('reads install-choices.json and setup-state.json gracefully when missing or valid', () => {

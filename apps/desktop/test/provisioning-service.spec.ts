@@ -150,7 +150,10 @@ describe('provisioning-service', () => {
 
       const envContent = fs.readFileSync(paths.desktopEnvPath, 'utf8');
       assert.match(envContent, /ADMIN_EMAILS="admin@example\.lu"/);
-      assert.match(envContent, /LOCAL_MODEL_ALLOWED_ORIGINS="http:\/\/127\.0\.0\.1:1234,http:\/\/localhost:1234"/);
+      assert.match(
+        envContent,
+        /LOCAL_MODEL_ALLOWED_ORIGINS="http:\/\/127\.0\.0\.1:1234,http:\/\/localhost:1234,http:\/\/127\.0\.0\.1:11434,http:\/\/localhost:11434"/,
+      );
       assert.doesNotMatch(envContent, /StrongPassword2026!/);
       assert.ok(progress.some((p) => p.stepId === 'launch' && p.status === 'done'));
     } finally {

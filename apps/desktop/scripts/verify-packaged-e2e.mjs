@@ -198,6 +198,27 @@ async function main() {
     const models = await modelsRes.json();
     assert.ok(models.some((m) => m.id === 'mdl-lmstudio-vision'), 'Seeded LM Studio vision model must exist');
 
+    // Verify local LM Studio loopback probe is allowed by outbound URL policy in production desktop mode
+    const lmsProbeRes = await fetch(\`\${apiBaseUrl}/api/admin/models/test\`, {
+      method: 'POST',
+      headers: {
+        Authorization: \`Bearer \${adminToken}\`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        endpointUrl: 'http://127.0.0.1:1234/v1',
+        modelIdentifier: 'qwen/qwen3-vl-4b',
+      }),
+    });
+    assert.equal(lmsProbeRes.ok, true, \`POST /api/admin/models/test must succeed (got HTTP \${lmsProbeRes.status})\`);
+    const lmsProbe = await lmsProbeRes.json();
+    assert.doesNotMatch(
+      String(lmsProbe.message || ''),
+      /blocked by the outbound URL policy/i,
+      'Desktop production API must NOT block http://127.0.0.1:1234/v1 as SSRF',
+    );
+    console.log('PASS: Production desktop API allows loopback LM Studio probe:', lmsProbe.message);
+
     const userLoginRes = await fetch(\`\${apiBaseUrl}/api/auth/login\`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

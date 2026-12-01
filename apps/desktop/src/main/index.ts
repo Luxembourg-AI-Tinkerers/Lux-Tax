@@ -156,7 +156,8 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
     ports.webPort !== setupState.ports.web ||
     ports.webInternalPort !== setupState.ports.webInternal ||
     storedEnv.TRUST_PROXY !== runtimeEnv.TRUST_PROXY ||
-    storedEnv.LUXTAX_LAN_ACCESS !== runtimeEnv.LUXTAX_LAN_ACCESS
+    storedEnv.LUXTAX_LAN_ACCESS !== runtimeEnv.LUXTAX_LAN_ACCESS ||
+    storedEnv.LOCAL_MODEL_ALLOWED_ORIGINS !== runtimeEnv.LOCAL_MODEL_ALLOWED_ORIGINS
   ) {
     writeDesktopEnvFile(desktopPaths.desktopEnvPath, runtimeEnv);
     writeSetupState(desktopPaths.setupStatePath, {

@@ -195,7 +195,7 @@ export function createDefaultProvisioningDeps(
         },
         timeoutMs: 120_000,
       }),
-    startServices: (paths, envVars) => supervisor.start(paths, envVars),
+    startServices: (paths, envVars) => supervisor.restart(paths, envVars),
   };
 }
 

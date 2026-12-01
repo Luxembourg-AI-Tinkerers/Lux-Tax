@@ -792,8 +792,20 @@ export class AdminService implements OnModuleInit {
       if (isOk) {
         message = `Connection verified successfully (${response.status} ${response.statusText})`;
         try {
-          const json = await response.json();
+          const json = (await response.json()) as { data?: Array<{ id?: string }> };
           sampleResponse = JSON.stringify(json).substring(0, 200);
+          if (Array.isArray(json?.data)) {
+            const loadedIds = json.data
+              .map((entry) => (typeof entry?.id === 'string' ? entry.id : null))
+              .filter((id): id is string => Boolean(id));
+            if (loadedIds.length === 0) {
+              message = `Server is online (${response.status}), but no model is loaded yet — load a model in LM Studio or run Setup Wizard.`;
+            } else if (modelIdentifier && !loadedIds.includes(modelIdentifier)) {
+              message = `Server online (${response.status}) — loaded models: ${loadedIds.slice(0, 5).join(', ')} (configured ID "${modelIdentifier}" is not loaded yet).`;
+            } else {
+              message = `Connection verified (${response.status}) — loaded models: ${loadedIds.slice(0, 5).join(', ')}.`;
+            }
+          }
         } catch {
           sampleResponse = 'OK';
         }

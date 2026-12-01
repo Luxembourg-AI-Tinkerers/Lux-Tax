@@ -414,6 +414,12 @@ export async function ensureDaemonAndServer(
   port: number,
   onProgress: LmStudioProgressCallback,
 ): Promise<void> {
+  const alreadyUp = await probeLmStudioServer(port);
+  if (alreadyUp.running) {
+    onProgress(`LM Studio server already online on 127.0.0.1:${port}.`);
+    return;
+  }
+
   onProgress('Starting LM Studio headless daemon (llmster)...');
   await runExec(lmsPath, ['daemon', 'up'], 45_000);
 

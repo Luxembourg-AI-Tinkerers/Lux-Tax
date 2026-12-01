@@ -125,10 +125,31 @@ export function buildDesktopEnv(params: BuildDesktopEnvParams): Record<string, s
     env.OCR_PSM = '6';
   }
 
+  // Always allow the standard loopback-only local AI server ports (LM Studio :1234
+  // and Ollama :11434, plus any custom LM Studio port) so desktop admins can connect
+  // local inference models in the Admin Console at any time without opening LAN or
+  // internal Lux-Tax ports (Postgres/API).
+  const allowedLocalOrigins = [
+    'http://127.0.0.1:1234',
+    'http://localhost:1234',
+    'http://127.0.0.1:11434',
+    'http://localhost:11434',
+  ];
+  if (params.lmStudio?.port && params.lmStudio.port >= 1024 && params.lmStudio.port <= 65535) {
+    for (const origin of [
+      `http://127.0.0.1:${params.lmStudio.port}`,
+      `http://localhost:${params.lmStudio.port}`,
+    ]) {
+      if (!allowedLocalOrigins.includes(origin)) {
+        allowedLocalOrigins.push(origin);
+      }
+    }
+  }
+  env.LOCAL_MODEL_ALLOWED_ORIGINS = allowedLocalOrigins.join(',');
+  env.VISION_MODEL_TIMEOUT_MS = '90000';
+
   if (params.lmStudio?.enabled) {
     const port = params.lmStudio.port;
-    env.LOCAL_MODEL_ALLOWED_ORIGINS = `http://127.0.0.1:${port},http://localhost:${port}`;
-    env.VISION_MODEL_TIMEOUT_MS = '90000';
     env.LMSTUDIO_ENABLED = 'true';
     env.LMSTUDIO_PORT = String(port);
     env.LMSTUDIO_AUTOSTART = params.lmStudio.autoStart ? 'true' : 'false';
