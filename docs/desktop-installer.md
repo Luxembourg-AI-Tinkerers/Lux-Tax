@@ -68,7 +68,7 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
 # 1. Install workspace dependencies (including Electron & electron-builder)
 pnpm install
 
-# 2. Run desktop unit tests (22 specs)
+# 2. Run desktop unit tests (25 specs)
 pnpm --filter @luxtax/desktop test
 
 # 3. Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR (EN/FR/DE)

@@ -1,0 +1,248 @@
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopDir = path.resolve(__dirname, '..');
+const unpackedSource = path.join(desktopDir, 'release', 'win-unpacked');
+
+function assertExists(targetPath, label) {
+  if (!fs.existsSync(targetPath)) {
+    throw new Error(`Packaged E2E preflight failed — missing ${label}: ${targetPath}`);
+  }
+}
+
+async function main() {
+  if (!fs.existsSync(path.join(unpackedSource, 'Lux-Tax.exe'))) {
+    throw new Error(`Packaged win-unpacked not found at ${unpackedSource}. Run dist:dir or dist:win first.`);
+  }
+
+  // Copy the packaged app COMPLETELY OUTSIDE the monorepo into os.tmpdir()
+  // so Node module resolution CANNOT accidentally fall back to workspace node_modules!
+  const isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'luxtax-pkg-e2e-'));
+  const isolatedAppDir = path.join(isolatedRoot, 'Lux-Tax');
+  const isolatedDataDir = path.join(isolatedRoot, 'userdata');
+  const runnerScriptPath = path.join(isolatedRoot, 'run-e2e-inside-electron.cjs');
+
+  console.log(`Copying packaged app outside workspace to: ${isolatedAppDir}`);
+  fs.cpSync(unpackedSource, isolatedAppDir, { recursive: true });
+
+  // 1. Verify critical bundled runtime dependencies inside the isolated copy
+  const resourcesDir = path.join(isolatedAppDir, 'resources');
+  assertExists(path.join(resourcesDir, 'app.asar'), 'app.asar');
+  assertExists(path.join(resourcesDir, 'api', 'dist', 'src', 'main.js'), 'API main.js');
+  assertExists(path.join(resourcesDir, 'api', 'dist', 'src', 'prisma', 'migrate-cli.js'), 'API migrate-cli.js');
+  assertExists(path.join(resourcesDir, 'api', 'dist', 'src', 'prisma', 'seed-cli.js'), 'API seed-cli.js');
+  assertExists(path.join(resourcesDir, 'api', 'node_modules', 'pg', 'package.json'), 'API bundled pg');
+  assertExists(path.join(resourcesDir, 'api', 'node_modules', '@prisma', 'client', 'package.json'), 'API bundled @prisma/client');
+  assertExists(path.join(resourcesDir, 'api', 'node_modules', '.prisma', 'client', 'default.js'), 'API bundled generated .prisma/client');
+  assertExists(path.join(resourcesDir, 'api', 'node_modules', 'argon2', 'prebuilds', 'win32-x64', 'argon2.glibc.node'), 'API bundled argon2 win32-x64');
+  assertExists(path.join(resourcesDir, 'web', 'apps', 'web', 'server.js'), 'Web server.js');
+  assertExists(path.join(resourcesDir, 'web', 'node_modules', 'next', 'package.json'), 'Web bundled next');
+  assertExists(path.join(resourcesDir, 'postgres', 'bin', 'postgres.exe'), 'Portable postgres.exe');
+  assertExists(path.join(resourcesDir, 'tesseract', 'tesseract.exe'), 'Portable tesseract.exe');
+  console.log('Verified all bundled node_modules (pg, @prisma/client, .prisma/client, argon2, next) & binaries exist inside isolated copy.');
+
+  // 2. Write an isolated CJS harness executed BY THE COPIED Lux-Tax.exe (ELECTRON_RUN_AS_NODE=1)
+  // directly loading modules from resources/app.asar!
+  const runnerCode = `'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const appDir = process.argv[2];
+const dataDir = process.argv[3];
+const resourcesDir = path.join(appDir, 'resources');
+const asarRoot = path.join(resourcesDir, 'app.asar');
+
+const pkg = require(path.join(asarRoot, 'package.json'));
+const { resolveDesktopPaths } = require(path.join(asarRoot, 'dist/main/paths.js'));
+const { wizardSubmissionSchema } = require(path.join(asarRoot, 'dist/main/wizard-schema.js'));
+const { stopCluster, readRunningClusterPort } = require(path.join(asarRoot, 'dist/main/postgres-manager.js'));
+const { DesktopServiceSupervisor } = require(path.join(asarRoot, 'dist/main/service-supervisor.js'));
+const { createDefaultProvisioningDeps, runInitialProvisioning } = require(path.join(asarRoot, 'dist/main/provisioning-service.js'));
+
+async function main() {
+  console.log('Executing inside packaged Lux-Tax.exe:', {
+    version: pkg.version,
+    electron: process.versions.electron,
+    node: process.versions.node,
+    cwd: process.cwd(),
+  });
+
+  const paths = resolveDesktopPaths({
+    isPackaged: true,
+    resourcesDir,
+    userDataRoot: dataDir,
+  });
+
+  // Validate exact Setup Wizard payload (NO lmStudio.endpointUrl!)
+  const rawSubmission = {
+    preset: 'ADMIN_PLUS_SEPARATE_TAXPAYER',
+    primaryUser: {
+      firstName: 'Platform',
+      lastName: 'Operator',
+      email: 'admin.pkg@luxtax.local',
+      password: 'AdminPkgPassword2026!',
+      isAdmin: true,
+    },
+    secondaryUser: {
+      firstName: 'Jean',
+      lastName: 'Dupont',
+      email: 'user.pkg@luxtax.local',
+      password: 'UserPkgPassword2026!',
+      role: 'PRIMARY_FILER',
+    },
+    household: {
+      name: 'Dupont Packaged Household',
+      taxYear: 2025,
+      taxClass: 'CLASS_1',
+      taxResidence: 'RESIDENT',
+    },
+    includeDemoData: true,
+    enableOcr: true,
+    enableLanAccess: true,
+    lmStudio: {
+      enabled: true,
+      profile: 'compact-multimodal',
+      port: 1234,
+      autoStart: false,
+      continueOnError: true,
+    },
+  };
+
+  const parsed = wizardSubmissionSchema.safeParse(rawSubmission);
+  assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+  console.log('PASS: wizardSubmissionSchema accepted pre-provisioning payload.');
+
+  const supervisor = new DesktopServiceSupervisor();
+  const baseDeps = createDefaultProvisioningDeps(supervisor);
+
+  try {
+    // --- SCENARIO 1: Orphaned incomplete pgdata (broken pre-v0.2.4 upgrade state) + mid-setup failure ---
+    fs.mkdirSync(paths.pgDataDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.pgDataDir, 'PG_VERSION'), '18\\n', 'utf8');
+
+    let migrationCalls = 0;
+    const failingOnceDeps = {
+      ...baseDeps,
+      runMigrations: async (params) => {
+        migrationCalls += 1;
+        if (migrationCalls === 1) {
+          throw new Error('Simulated attempt-1 failure after Postgres started');
+        }
+        return baseDeps.runMigrations(params);
+      },
+      setupLmStudio: async (req) => ({
+        ready: true,
+        endpointUrl: \`http://127.0.0.1:\${req.port}/v1\`,
+        port: req.port,
+        visionModelKey: 'qwen/qwen3-vl-4b',
+        visionIdentifier: 'luxtax-vision',
+        visionDisplayName: 'LM Studio Local Vision (Qwen3-VL-4B)',
+      }),
+    };
+
+    console.log('\\n--- Attempt 1: recovering orphaned pgdata, starting real Postgres, simulating failure ---');
+    await assert.rejects(
+      () => runInitialProvisioning(paths, parsed.data, pkg.version, (e) => console.log(\`  [attempt1/\${e.stepId}] \${e.status}: \${e.message}\`), failingOnceDeps),
+      /Simulated attempt-1 failure/,
+    );
+
+    const livePortAfterFailure = readRunningClusterPort(paths.pgDataDir);
+    assert.ok(livePortAfterFailure && livePortAfterFailure >= 55432, 'Postgres must still be running after attempt-1 failure');
+    assert.equal(fs.existsSync(paths.desktopEnvPath), true, 'desktop.env must be persisted before initdb');
+    console.log(\`PASS: Attempt 1 left real Postgres running on port \${livePortAfterFailure} with persisted desktop.env.\`);
+
+    // --- SCENARIO 2: Immediate Retry Setup while Postgres is STILL running ---
+    console.log('\\n--- Attempt 2 (Retry Setup): reusing live Postgres, running real migrate-cli.js, seed-cli.js, API & Web ---');
+    const outcome = await runInitialProvisioning(
+      paths,
+      parsed.data,
+      pkg.version,
+      (e) => console.log(\`  [attempt2/\${e.stepId}] \${e.status}: \${e.message}\`),
+      failingOnceDeps,
+    );
+
+    assert.equal(outcome.setupState.ports.pg, livePortAfterFailure, 'Retry must reuse live Postgres port without Connection refused');
+    const { apiBaseUrl, webBaseUrl } = outcome.urls;
+
+    const healthRes = await fetch(\`\${apiBaseUrl}/api/health/ready\`);
+    assert.equal(healthRes.status, 200, 'GET /api/health/ready must return 200');
+    const health = await healthRes.json();
+    assert.equal(health.status, 'ready');
+    assert.equal(health.database, 'up');
+
+    const webRes = await fetch(\`\${webBaseUrl}/login\`);
+    assert.equal(webRes.status, 200, 'Packaged Next.js standalone /login must return 200');
+    const loginHtml = await webRes.text();
+    assert.match(loginHtml, /Luxembourg/i);
+
+    const adminLoginRes = await fetch(\`\${apiBaseUrl}/api/auth/login\`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin.pkg@luxtax.local', password: 'AdminPkgPassword2026!' }),
+    });
+    assert.equal(adminLoginRes.status, 200, 'Packaged API Argon2id Admin login must succeed');
+    const adminToken = (await adminLoginRes.json()).tokens.accessToken;
+
+    const modelsRes = await fetch(\`\${apiBaseUrl}/api/admin/models\`, {
+      headers: { Authorization: \`Bearer \${adminToken}\` },
+    });
+    assert.equal(modelsRes.status, 200, 'Admin must access /api/admin/models');
+    const models = await modelsRes.json();
+    assert.ok(models.some((m) => m.id === 'mdl-lmstudio-vision'), 'Seeded LM Studio vision model must exist');
+
+    const userLoginRes = await fetch(\`\${apiBaseUrl}/api/auth/login\`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'user.pkg@luxtax.local', password: 'UserPkgPassword2026!' }),
+    });
+    assert.equal(userLoginRes.status, 200, 'Packaged API Argon2id Taxpayer login must succeed');
+    const userToken = (await userLoginRes.json()).tokens.accessToken;
+
+    const forbiddenAdmin = await fetch(\`\${apiBaseUrl}/api/admin/models\`, {
+      headers: { Authorization: \`Bearer \${userToken}\` },
+    });
+    assert.equal(forbiddenAdmin.status, 403, 'Standard taxpayer must receive 403 on /api/admin/models');
+
+    const hhRes = await fetch(\`\${apiBaseUrl}/api/households\`, {
+      headers: { Authorization: \`Bearer \${userToken}\` },
+    });
+    assert.equal(hhRes.status, 200);
+    const households = await hhRes.json();
+    assert.equal(households[0]?.name, 'Dupont Packaged Household');
+
+    console.log('\\nALL ISOLATED PACKAGED E2E CHECKS PASSED!');
+  } finally {
+    await supervisor.stop().catch(() => {});
+    await stopCluster({ pgBinDir: paths.postgresBinDir, pgDataDir: paths.pgDataDir }).catch(() => {});
+  }
+}
+
+main().catch((err) => {
+  console.error('\\nISOLATED PACKAGED E2E FAILED:', err);
+  process.exit(1);
+});
+`;
+  fs.writeFileSync(runnerScriptPath, runnerCode, 'utf8');
+
+  try {
+    const luxTaxExe = path.join(isolatedAppDir, 'Lux-Tax.exe');
+    execFileSync(luxTaxExe, [runnerScriptPath, isolatedAppDir, isolatedDataDir], {
+      cwd: isolatedAppDir,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: 'inherit',
+      timeout: 180_000,
+    });
+  } finally {
+    fs.rmSync(isolatedRoot, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error('verify-packaged-e2e failed:', err);
+  process.exit(1);
+});

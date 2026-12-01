@@ -10,7 +10,12 @@ import {
 } from './config-store';
 import { ensureDesktopDirectories, isTesseractBundled, resolveDesktopPaths } from './paths';
 import { allocateDesktopPorts } from './port-allocator';
-import { isClusterInitialized, startCluster, stopCluster } from './postgres-manager';
+import {
+  isClusterInitialized,
+  readRunningClusterPort,
+  startCluster,
+  stopCluster,
+} from './postgres-manager';
 import { startLmStudioBackground } from './lmstudio-manager';
 import { DesktopServiceSupervisor, runNodeScriptWithStdinJson, type RunningServiceUrls } from './service-supervisor';
 import { registerWizardIpcHandlers } from './ipc-handlers';
@@ -98,9 +103,12 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
       ? setupState.lanAccessEnabled
       : storedEnv.LUXTAX_LAN_ACCESS === 'true';
 
-  // Re-verify preferred ports in case another local process took one.
+  // Re-verify preferred ports in case another local process took one, while
+  // reusing our own embedded PostgreSQL cluster's port if it is already running.
+  const runningPgPort = readRunningClusterPort(desktopPaths.pgDataDir);
   const ports = await allocateDesktopPorts({
-    pgPort: setupState.ports.pg,
+    pgPort: runningPgPort ?? setupState.ports.pg,
+    reusePgPort: runningPgPort ?? undefined,
     apiPort: setupState.ports.api,
     webPort: setupState.ports.web,
     webInternalPort: setupState.ports.webInternal ?? setupState.ports.web + 2,

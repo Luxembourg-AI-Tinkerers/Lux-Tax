@@ -56,15 +56,26 @@ export async function findAvailablePort(
   throw new Error(`Could not find an available loopback port near ${preferredPort}`);
 }
 
-export async function allocateDesktopPorts(preferred?: {
+export interface AllocateDesktopPortsOptions {
   readonly pgPort?: number;
+  readonly reusePgPort?: number;
   readonly apiPort?: number;
   readonly webPort?: number;
   readonly webInternalPort?: number;
   readonly lanAccessEnabled?: boolean;
-}): Promise<AllocatedDesktopPorts> {
+}
+
+export async function allocateDesktopPorts(
+  preferred?: AllocateDesktopPortsOptions,
+): Promise<AllocatedDesktopPorts> {
   const used = new Set<number>();
-  const pgPort = await findAvailablePort(preferred?.pgPort ?? 55432, '127.0.0.1', 40, used);
+  const pgPort =
+    typeof preferred?.reusePgPort === 'number' &&
+    Number.isInteger(preferred.reusePgPort) &&
+    preferred.reusePgPort >= 1024 &&
+    preferred.reusePgPort <= 65535
+      ? preferred.reusePgPort
+      : await findAvailablePort(preferred?.pgPort ?? 55432, '127.0.0.1', 40, used);
   used.add(pgPort);
   const proxyBindHost = preferred?.lanAccessEnabled ? '0.0.0.0' : '127.0.0.1';
   const webPort = await findAvailablePort(preferred?.webPort ?? 13000, proxyBindHost, 40, used);
