@@ -61,6 +61,19 @@ All **8** remaining GitHub Dependabot alerts (#30–#33, #74–#77) are cleared:
 | `deepmerge` | `pnpm-lock.yaml` | `4.3.1` remains (`jest-config`, `@expo/config`); no active advisory in npm bulk DB or Dependabot | — |
 | `zod`, `tsx`/`esbuild`, `prisma` | `.tools/package.json` | Updated `zod` to **`^4.6.7`** (aligned with `@luxtax/validation`) and `tsx` to **`^4.23.15`** (`esbuild@0.28.2`), and removed obsolete `prisma@^6.16.2` (`effect@3.16.12`, `deepmerge-ts@7.1.5`) | 3 high, 1 medium (`#30–#33`, `#76`) |
 
+## 2b. Resolved on 2026-12-01 (`apps/desktop` Electron + transitive overrides)
+
+All **94** open GitHub Dependabot alerts (`#75`, `#78–#92`, `#94–#171`; 2 critical, 26 high, 48 medium, 18 low across 49 unique advisories) plus the extra local `minimatch@10.2.6` copy are cleared:
+
+| Package | Where | Resolution | Advisories cleared |
+|---|---|---|---|
+| `electron` | `apps/desktop/package.json`, `pnpm-lock.yaml` | Upgraded `^35.2.0` (`35.7.5`) → **`^42.11.16`** (resolved **`42.11.18`**) | 89 alerts (45 unique advisories: 12 high, 24 medium, 9 low) + 1 auto-dismissed (`#93`) |
+| `extract-zip` | `pnpm-lock.yaml` | Eliminated automatically by Electron 42 (`@electron-internal/extract-zip@1.0.10` replaces `extract-zip@2.0.1`) | 2 high (`#155` `GHSA-jmr9-qjv8-65gv`, `#156` `GHSA-7pqw-9j4j-h8q3`) |
+| `cross-spawn` | `pnpm-lock.yaml` | Overridden `6.0.6` → **`6.0.7`** and `7.0.6` → **`7.1.0`** in `pnpm-workspace.yaml` | 2 critical (`#170`, `#171` `GHSA-ghv9-86vm-4v8m` / `CVE-2026-137199`) |
+| `minimatch` | `pnpm-lock.yaml` | Overridden `9.0.9` → **`11.0.9`** (`@electron/universal`) and `10.2.6` → **`11.0.9`** (`app-builder-lib`) in `pnpm-workspace.yaml` | 1 medium (`#75` `GHSA-g3hv-75wg-m249` / `CVE-2026-118764`) + local `10.2.6` copy |
+
+Also updated `.github/dependabot.yml` to replace the empty `package-ecosystem: ""` placeholder with valid `npm` workspace + `.tools` update entries.
+
 ## 3. Re-checking
 
 ```powershell
@@ -84,12 +97,11 @@ were found by re-running the real build rather than the type checker:
 
 | Gate | Result |
 |---|---|
-| `node .tools/audit_vulns.mjs` | **0 vulnerabilities across 0 packages** (2026-11-23) |
+| `node .tools/audit_vulns.mjs` | **0 vulnerabilities across 0 packages** (2026-12-01) |
 | `pnpm audit --audit-level=low` (`npm_config_audit=true`) | **No known vulnerabilities found** |
 | `npm audit --prefix .tools` | **0 vulnerabilities** |
-| `pnpm --filter @luxtax/api prisma:generate` | **Generated Prisma Client v7.10.0, exit 0** |
-| Typechecks (`tsc -b`, `tsconfig.test/web/render/api`, `apps/api`, `apps/web`) | **0 errors** (`apps/mobile` full `tsc` retains pre-existing tab-screen errors outside `tsconfig.render.json`) |
-| Unit suites (`tax-engine`, `validation`, `design-tokens`, `mobile`, `web`, `api`) | **924 collected — 922 pass, 2 skipped without Tesseract** (214 + 34 + 9 + 134 + 84 + 449) |
-| `apps/api` build (`rimraf` + `nest build`) & `next build` (Next 16.4.6) | **Exit 0, 6 web routes** |
+| Typechecks (`tsc -b`, `apps/web`, `apps/desktop` main + wizard) | **0 errors** (`apps/mobile` full `tsc` retains pre-existing tab-screen errors outside `tsconfig.render.json`) |
+| Unit suites (`tax-engine`, `validation`, `design-tokens`, `mobile`, `web`, `api`, `desktop`) | **960 collected — 958 pass, 2 skipped without Tesseract** (214 + 34 + 9 + 134 + 92 + 463 + 14) |
+| `apps/desktop` build (`tsc` main + wizard), `apps/api` build (`rimraf` + `nest build`) & `next build` (Next 16.4.6) | **Exit 0, 6 web routes, Electron `42.11.18` binary verified** |
 
 **Mobile.** The earlier note in this section said the bundle could not be re-verified because Metro followed pnpm's store symlink. That was corrected in `build-verification-2026-11-10.md`: the real blocker was a truncated `caniuse-lite` copy inside `browserslist`, plus missing `babel.config.js`, `@babel/runtime` and `expo-asset`. With those fixed, `apps/mobile` bundles for **iOS (957 modules, 2.5 MB Hermes)** and **Android (954 modules, 2.5 MB)** — `npm run build` exits 0. The bundle was produced with npm in an out-of-tree sandbox because a full pnpm install for the mobile app could not complete in that environment; the overrides that land in the mobile tree (`tar`, `image-size`, `uuid`, `@xmldom/xmldom`) are build-time tooling. On-device execution is still unverified (no hardware).
