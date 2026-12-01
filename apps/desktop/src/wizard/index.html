@@ -20,7 +20,7 @@
             <p class="subtitle">Local Desktop Setup &amp; Database Provisioning</p>
           </div>
         </div>
-        <span class="version-pill" id="app-version">v0.2.1</span>
+        <span class="version-pill" id="app-version">v0.2.2</span>
       </header>
 
       <nav class="stepper" aria-label="Setup progress">
@@ -228,6 +228,20 @@
               <span>
                 <strong>Offline Document OCR — Tesseract (French / English / German)</strong>
                 <small id="ocr-status-text">Checking bundled Tesseract OCR...</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="integration-card">
+            <label class="checkbox-row">
+              <input type="checkbox" id="enable-lan-access" checked />
+              <span>
+                <strong>Local Network (LAN) Access — Single-Port Reverse Proxy</strong>
+                <small id="lan-status-text">
+                  Exposes one HTTP port (default 13000) so phones and laptops on your local network can
+                  use Lux-Tax as a thin client while PostgreSQL, the API, and LM Studio stay locked to
+                  127.0.0.1 on this PC. Can be toggled anytime from the system tray.
+                </small>
               </span>
             </label>
           </div>

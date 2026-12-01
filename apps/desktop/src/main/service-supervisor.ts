@@ -2,6 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { DesktopPaths } from './paths';
+import { DesktopReverseProxy, listLanIpv4Addresses } from './lan-proxy';
 
 export interface NodeRuntimeSpec {
   readonly executable: string;
@@ -134,11 +135,14 @@ function killProcessTree(child: ChildProcess): Promise<void> {
 export interface RunningServiceUrls {
   readonly apiBaseUrl: string;
   readonly webBaseUrl: string;
+  readonly lanAccessEnabled: boolean;
+  readonly lanUrls: readonly string[];
 }
 
 export class DesktopServiceSupervisor {
   private apiProcess: ChildProcess | null = null;
   private webProcess: ChildProcess | null = null;
+  private readonly proxy = new DesktopReverseProxy();
   private apiLogStream: fs.WriteStream | null = null;
   private webLogStream: fs.WriteStream | null = null;
   private currentUrls: RunningServiceUrls | null = null;
@@ -148,7 +152,29 @@ export class DesktopServiceSupervisor {
   }
 
   get isRunning(): boolean {
-    return Boolean(this.apiProcess && this.webProcess);
+    return Boolean(this.apiProcess && this.webProcess && this.proxy.address);
+  }
+
+  private buildUrls(webPort: number, lanAccessEnabled: boolean): RunningServiceUrls {
+    const baseUrl = `http://localhost:${webPort}`;
+    const lanUrls = lanAccessEnabled
+      ? listLanIpv4Addresses().map((ip) => `http://${ip}:${webPort}`)
+      : [];
+    return {
+      apiBaseUrl: baseUrl,
+      webBaseUrl: baseUrl,
+      lanAccessEnabled,
+      lanUrls,
+    };
+  }
+
+  async setLanAccess(enabled: boolean): Promise<RunningServiceUrls> {
+    if (!this.isRunning) {
+      throw new Error('Cannot change LAN access while desktop services are stopped.');
+    }
+    const rebound = await this.proxy.rebind(enabled);
+    this.currentUrls = this.buildUrls(rebound.port, rebound.lanAccessEnabled);
+    return this.currentUrls;
   }
 
   async start(
@@ -162,6 +188,8 @@ export class DesktopServiceSupervisor {
     const runtime = resolveNodeRuntime();
     const apiPort = Number(envVars.PORT || '13001');
     const webPort = Number(envVars.LUXTAX_WEB_PORT || '13000');
+    const webInternalPort = Number(envVars.LUXTAX_WEB_INTERNAL_PORT || String(webPort + 2));
+    const lanAccessEnabled = envVars.LUXTAX_LAN_ACCESS === 'true';
     const apiEntry = path.join(paths.apiDir, 'dist', 'src', 'main.js');
     const webEntry = path.join(paths.webDir, 'apps', 'web', 'server.js');
 
@@ -182,6 +210,7 @@ export class DesktopServiceSupervisor {
       ...runtime.extraEnv,
       HOST: '127.0.0.1',
       PORT: String(apiPort),
+      TRUST_PROXY: '127.0.0.1',
     };
 
     this.apiProcess = spawn(runtime.executable, [apiEntry], {
@@ -199,7 +228,7 @@ export class DesktopServiceSupervisor {
       ...runtime.extraEnv,
       NODE_ENV: 'production',
       HOSTNAME: '127.0.0.1',
-      PORT: String(webPort),
+      PORT: String(webInternalPort),
     };
 
     this.webProcess = spawn(runtime.executable, [webEntry], {
@@ -215,21 +244,31 @@ export class DesktopServiceSupervisor {
     try {
       await Promise.all([
         waitForHttpOk(`http://127.0.0.1:${apiPort}/api/health/ready`, 45_000),
-        waitForHttpOk(`http://127.0.0.1:${webPort}/login`, 45_000),
+        waitForHttpOk(`http://127.0.0.1:${webInternalPort}/login`, 45_000),
       ]);
+
+      const bound = await this.proxy.start({
+        listenPort: webPort,
+        apiPort,
+        webInternalPort,
+        lanAccessEnabled,
+      });
+
+      await Promise.all([
+        waitForHttpOk(`http://127.0.0.1:${bound.port}/api/health/ready`, 10_000),
+        waitForHttpOk(`http://127.0.0.1:${bound.port}/login`, 10_000),
+      ]);
+
+      this.currentUrls = this.buildUrls(bound.port, bound.lanAccessEnabled);
+      return this.currentUrls;
     } catch (err) {
       await this.stop();
       throw err;
     }
-
-    this.currentUrls = {
-      apiBaseUrl: `http://localhost:${apiPort}`,
-      webBaseUrl: `http://localhost:${webPort}`,
-    };
-    return this.currentUrls;
   }
 
   async stop(): Promise<void> {
+    await this.proxy.stop().catch(() => {});
     const tasks: Promise<void>[] = [];
     if (this.webProcess) tasks.push(killProcessTree(this.webProcess));
     if (this.apiProcess) tasks.push(killProcessTree(this.apiProcess));

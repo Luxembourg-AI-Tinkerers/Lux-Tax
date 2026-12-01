@@ -20,13 +20,24 @@ interface LuxTaxDesktopBridge {
   readonly lmStudioEnabled?: boolean;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function defaultApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
     const desktopBridge = (window as { __LUXTAX_DESKTOP__?: LuxTaxDesktopBridge })
       .__LUXTAX_DESKTOP__;
     const desktopUrl = desktopBridge?.apiBaseUrl?.trim();
     if (desktopUrl) {
-      return desktopUrl.replace(/\/+$/, '');
+      return stripTrailingSlashes(desktopUrl);
+    }
+    if (process.env.NEXT_PUBLIC_SAME_ORIGIN_API === 'true' && window.location?.origin) {
+      return stripTrailingSlashes(window.location.origin);
     }
     if (window.location?.hostname) {
       return `${window.location.protocol}//${window.location.hostname}:${API_PORT}`;
@@ -37,7 +48,7 @@ function defaultApiBaseUrl(): string {
 
 export function resolveApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
-  if (configured) return configured.replace(/\/+$/, '');
+  if (configured) return stripTrailingSlashes(configured);
   return defaultApiBaseUrl();
 }
 export const API_BASE_URL = resolveApiBaseUrl();

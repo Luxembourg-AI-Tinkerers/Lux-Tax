@@ -42,4 +42,32 @@ describe('desktop runtime API base URL resolution', () => {
       else delete (globalThis as { window?: unknown }).window;
     }
   });
+
+  it('uses same-origin window.location.origin for external LAN thin clients when NEXT_PUBLIC_SAME_ORIGIN_API=true', async () => {
+    const prevApiUrl = process.env.NEXT_PUBLIC_API_URL;
+    const prevSameOrigin = process.env.NEXT_PUBLIC_SAME_ORIGIN_API;
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    delete process.env.NEXT_PUBLIC_API_URL;
+    process.env.NEXT_PUBLIC_SAME_ORIGIN_API = 'true';
+
+    (globalThis as { window?: unknown }).window = {
+      location: {
+        protocol: 'http:',
+        hostname: '192.168.1.50',
+        origin: 'http://192.168.1.50:13000',
+      },
+    };
+
+    try {
+      const { resolveApiBaseUrl } = await import('../src/lib/api');
+      assert.equal(resolveApiBaseUrl(), 'http://192.168.1.50:13000');
+    } finally {
+      if (prevApiUrl !== undefined) process.env.NEXT_PUBLIC_API_URL = prevApiUrl;
+      else delete process.env.NEXT_PUBLIC_API_URL;
+      if (prevSameOrigin !== undefined) process.env.NEXT_PUBLIC_SAME_ORIGIN_API = prevSameOrigin;
+      else delete process.env.NEXT_PUBLIC_SAME_ORIGIN_API;
+      if (prevWindow !== undefined) (globalThis as { window?: unknown }).window = prevWindow;
+      else delete (globalThis as { window?: unknown }).window;
+    }
+  });
 });

@@ -57,6 +57,7 @@ export interface SetupWizardSubmission {
   readonly household: BootstrapSeedPayload['household'];
   readonly includeDemoData: boolean;
   readonly enableOcr: boolean;
+  readonly enableLanAccess?: boolean;
   readonly lmStudio: LmStudioSetupRequest;
 }
 
@@ -352,7 +353,9 @@ export async function runInitialProvisioning(
   const envMap = buildDesktopEnv({
     apiPort: ports.apiPort,
     webPort: ports.webPort,
+    webInternalPort: ports.webInternalPort,
     pgPort: ports.pgPort,
+    lanAccessEnabled: submission.enableLanAccess ?? true,
     dbName: DB_NAME,
     adminDbUser: ADMIN_DB_USER,
     adminDbPassword,
@@ -385,7 +388,13 @@ export async function runInitialProvisioning(
     completedAt: new Date().toISOString(),
     appVersion,
     preset: submission.preset,
-    ports: { pg: ports.pgPort, api: ports.apiPort, web: ports.webPort },
+    ports: {
+      pg: ports.pgPort,
+      api: ports.apiPort,
+      web: ports.webPort,
+      webInternal: ports.webInternalPort,
+    },
+    lanAccessEnabled: submission.enableLanAccess ?? true,
     ocrEnabled,
     lmStudioEnabled: Boolean(lmStudioOutcome?.ready),
     lmStudioPort: lmStudioOutcome?.port ?? submission.lmStudio.port,

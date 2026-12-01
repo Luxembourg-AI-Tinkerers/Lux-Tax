@@ -1,14 +1,16 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Menu, Tray, dialog, nativeImage, shell } from 'electron';
+import { Menu, Tray, clipboard, dialog, nativeImage, shell } from 'electron';
 import type { DesktopPaths } from './paths';
 import { readDesktopEnvFile, readSetupState } from './config-store';
+import { listLanIpv4Addresses } from './lan-proxy';
 import { backupDatabase } from './postgres-manager';
 import {
   probeLmStudioServer,
   startLmStudioBackground,
   stopLmStudioServer,
 } from './lmstudio-manager';
+import type { RunningServiceUrls } from './service-supervisor';
 
 export interface TrayController {
   readonly refresh: () => Promise<void>;
@@ -18,6 +20,8 @@ export interface TrayController {
 export function createDesktopTray(params: {
   readonly iconPath: string;
   readonly paths: DesktopPaths;
+  readonly getServiceUrls: () => RunningServiceUrls | null;
+  readonly onToggleLanAccess: (enabled: boolean) => Promise<void>;
   readonly onOpenWorkspace: () => void;
   readonly onOpenSetupWizard: () => void;
   readonly onQuit: () => Promise<void>;
@@ -69,11 +73,60 @@ export function createDesktopTray(params: {
 
   const refresh = async () => {
     const state = readSetupState(params.paths.setupStatePath);
+    const urls = params.getServiceUrls();
     const lmsPort = state?.lmStudioPort ?? 1234;
     const lmsProbe = state?.lmStudioEnabled ? await probeLmStudioServer(lmsPort) : { running: false, loadedModels: [] };
+    const lanEnabled = urls?.lanAccessEnabled ?? Boolean(state?.lanAccessEnabled);
+    const webPort = state?.ports.web ?? 13000;
+    const lanUrls =
+      urls?.lanUrls && urls.lanUrls.length > 0
+        ? urls.lanUrls
+        : lanEnabled
+          ? listLanIpv4Addresses().map((ip) => `http://${ip}:${webPort}`)
+          : [];
+    const primaryLanUrl = lanUrls[0] ?? null;
 
     const template: Electron.MenuItemConstructorOptions[] = [
       { label: 'Open Lux-Tax Workspace', click: () => params.onOpenWorkspace() },
+      { type: 'separator' },
+      {
+        label: `Single-Port Proxy: ${
+          lanEnabled
+            ? primaryLanUrl
+              ? `LAN (${primaryLanUrl})`
+              : `LAN (0.0.0.0:${webPort})`
+            : `Local only (127.0.0.1:${webPort})`
+        }`,
+        enabled: false,
+      },
+      ...(lanEnabled && primaryLanUrl
+        ? [
+            {
+              label: `Copy Local Network URL (${primaryLanUrl})`,
+              click: () => {
+                clipboard.writeText(primaryLanUrl);
+              },
+            },
+          ]
+        : []),
+      ...(state
+        ? [
+            {
+              label: lanEnabled ? 'Disable Local Network (LAN) Access' : 'Enable Local Network (LAN) Access',
+              click: async () => {
+                try {
+                  await params.onToggleLanAccess(!lanEnabled);
+                  await refresh();
+                } catch (err) {
+                  dialog.showErrorBox(
+                    'Network Setting Failed',
+                    err instanceof Error ? err.message : String(err),
+                  );
+                }
+              },
+            },
+          ]
+        : []),
       { type: 'separator' },
       {
         label: `Embedded PostgreSQL: ${state ? `Running (127.0.0.1:${state.ports.pg})` : 'Not initialized'}`,

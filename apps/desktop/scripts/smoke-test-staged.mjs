@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +88,7 @@ async function main() {
         },
         includeDemoData: true,
         enableOcr: true,
+        enableLanAccess: true,
         lmStudio: {
           enabled: true,
           profile: 'compact-multimodal',
@@ -94,12 +96,14 @@ async function main() {
           autoStart: false,
         },
       },
-      '0.1.0',
+      '0.2.2',
       (evt) => console.log(`  [${evt.stepId}] (${evt.status}) ${evt.message}`),
       deps,
     );
 
-    const { apiBaseUrl, webBaseUrl } = outcome.urls;
+    const { apiBaseUrl, webBaseUrl, lanAccessEnabled } = outcome.urls;
+    assert.equal(apiBaseUrl, webBaseUrl, 'Single-port reverse proxy must serve API and Web on the same origin');
+    assert.equal(lanAccessEnabled, true, 'LAN proxy mode must be active');
 
     // 1. Verify Health Readiness
     const healthRes = await fetch(`${apiBaseUrl}/api/health/ready`);
@@ -169,6 +173,37 @@ async function main() {
     const households = await hhRes.json();
     assert.equal(households.length, 1);
     assert.equal(households[0].name, 'Dupont Smoke Household');
+
+    // 5. Verify LAN thin-client same-origin CORS rewrite vs cross-site rejection through the single-port proxy
+    const proxyPort = Number(new URL(webBaseUrl).port);
+    const lanOrigin = `http://192.168.99.42:${proxyPort}`;
+    const lanCheck = await new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: proxyPort,
+          path: '/api/health/ready',
+          method: 'GET',
+          headers: {
+            host: `192.168.99.42:${proxyPort}`,
+            origin: lanOrigin,
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode, acao: res.headers['access-control-allow-origin'] }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(lanCheck.status, 200);
+    assert.equal(lanCheck.acao, lanOrigin, 'Same-origin LAN client must receive matching ACAO header');
+
+    const crossSiteCheck = await fetch(`${webBaseUrl}/api/health/ready`, {
+      headers: { Origin: 'https://evil.example' },
+    });
+    assert.equal(crossSiteCheck.headers.get('access-control-allow-origin'), null, 'Cross-site origin must not be allowed');
 
     console.log('\nALL STAGED DESKTOP SMOKE CHECKS PASSED!');
   } finally {

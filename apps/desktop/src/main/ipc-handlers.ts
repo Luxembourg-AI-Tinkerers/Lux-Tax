@@ -2,6 +2,7 @@ import { ipcMain, type BrowserWindow } from 'electron';
 import { z } from 'zod';
 import { bootstrapSeedSchema } from '@luxtax/validation';
 import { readInstallChoices, type DesktopSetupState } from './config-store';
+import { listLanIpv4Addresses } from './lan-proxy';
 import { isTesseractBundled, type DesktopPaths } from './paths';
 import {
   LMSTUDIO_MODEL_PROFILES,
@@ -20,6 +21,7 @@ import type { DesktopServiceSupervisor } from './service-supervisor';
 const wizardSubmissionSchema = bootstrapSeedSchema.and(
   z.object({
     enableOcr: z.boolean().default(true),
+    enableLanAccess: z.boolean().default(true),
     lmStudio: z
       .object({
         enabled: z.boolean().default(false),
@@ -76,6 +78,7 @@ export function registerWizardIpcHandlers(params: {
       appVersion: params.appVersion,
       dataDir: params.paths.userDataRoot,
       tesseractBundled,
+      lanIps: listLanIpv4Addresses(),
       installChoices,
       lmStudioStatus,
       lmStudioProfiles: Object.values(LMSTUDIO_MODEL_PROFILES),
@@ -125,6 +128,9 @@ export function registerWizardIpcHandlers(params: {
           workspaces: outcome.seedResult.workspaces,
           adminEmails: outcome.seedResult.adminEmails,
           ocrEnabled: outcome.setupState.ocrEnabled,
+          lanAccessEnabled: Boolean(outcome.urls.lanAccessEnabled),
+          lanUrls: [...outcome.urls.lanUrls],
+          webBaseUrl: outcome.urls.webBaseUrl,
           lmStudioEnabled: outcome.setupState.lmStudioEnabled,
           lmStudioModel: outcome.setupState.lmStudioVisionModelKey ?? null,
           lmStudioWarning: outcome.lmStudioWarning,

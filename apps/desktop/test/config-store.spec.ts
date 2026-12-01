@@ -61,6 +61,9 @@ describe('desktop config-store', () => {
 
     assert.equal(env.NODE_ENV, 'production');
     assert.equal(env.HOST, '127.0.0.1');
+    assert.equal(env.TRUST_PROXY, '127.0.0.1');
+    assert.equal(env.LUXTAX_LAN_ACCESS, 'false');
+    assert.equal(env.LUXTAX_WEB_INTERNAL_PORT, '13002');
     assert.equal(env.FRONTEND_URL, 'http://localhost:13000');
     assert.equal(env.ADMIN_EMAILS, 'admin@example.lu');
     assert.equal(env.LOCAL_MODEL_ALLOWED_ORIGINS, 'http://127.0.0.1:1234,http://localhost:1234');
@@ -68,6 +71,28 @@ describe('desktop config-store', () => {
     assert.equal(env.OCR_LANGUAGES, 'fra+eng+deu');
     assert.ok(env.DATABASE_URL.includes('luxtax_app'));
     assert.ok(env.MIGRATION_DATABASE_URL.includes('luxtax_admin'));
+
+    const lanEnv = buildDesktopEnv({
+      apiPort: 13001,
+      webPort: 13000,
+      webInternalPort: 13002,
+      pgPort: 55432,
+      lanAccessEnabled: true,
+      dbName: 'luxtax',
+      adminDbUser: 'luxtax_admin',
+      adminDbPassword: 'a'.repeat(40),
+      appDbUser: 'luxtax_app',
+      appDbPassword: 'b'.repeat(40),
+      jwtAccessSecret: 'c'.repeat(64),
+      modelKeyEncryptionKey: 'd'.repeat(64),
+      adminEmails: ['admin@example.lu'],
+      uploadDir: 'C:\\Users\\Eva\\AppData\\Local\\Lux-Tax\\uploads',
+      tmpDir: 'C:\\Users\\Eva\\AppData\\Local\\Lux-Tax\\tmp',
+    });
+    assert.equal(lanEnv.HOST, '127.0.0.1', 'API itself must remain loopback-only behind proxy');
+    assert.equal(lanEnv.TRUST_PROXY, '127.0.0.1');
+    assert.equal(lanEnv.LUXTAX_LAN_ACCESS, 'true');
+    assert.equal(lanEnv.CORS_ORIGINS, 'http://localhost:13000');
   });
 
   test('reads install-choices.json and setup-state.json gracefully when missing or valid', () => {

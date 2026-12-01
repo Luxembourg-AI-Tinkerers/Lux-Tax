@@ -17,7 +17,9 @@ export interface DesktopSetupState {
     readonly pg: number;
     readonly api: number;
     readonly web: number;
+    readonly webInternal?: number;
   };
+  readonly lanAccessEnabled?: boolean;
   readonly ocrEnabled: boolean;
   readonly lmStudioEnabled: boolean;
   readonly lmStudioPort: number;
@@ -29,7 +31,9 @@ export interface DesktopSetupState {
 export interface BuildDesktopEnvParams {
   readonly apiPort: number;
   readonly webPort: number;
+  readonly webInternalPort?: number;
   readonly pgPort: number;
+  readonly lanAccessEnabled?: boolean;
   readonly dbName: string;
   readonly adminDbUser: string;
   readonly adminDbPassword: string;
@@ -70,11 +74,16 @@ export function buildPostgresUrl(params: {
 
 export function buildDesktopEnv(params: BuildDesktopEnvParams): Record<string, string> {
   const frontendUrl = `http://localhost:${params.webPort}`;
+  const webInternalPort = params.webInternalPort ?? params.webPort + 2;
+  const lanAccessEnabled = Boolean(params.lanAccessEnabled);
   const env: Record<string, string> = {
     NODE_ENV: 'production',
     HOST: '127.0.0.1',
     PORT: String(params.apiPort),
+    TRUST_PROXY: '127.0.0.1',
     LUXTAX_WEB_PORT: String(params.webPort),
+    LUXTAX_WEB_INTERNAL_PORT: String(webInternalPort),
+    LUXTAX_LAN_ACCESS: lanAccessEnabled ? 'true' : 'false',
     LUXTAX_PG_PORT: String(params.pgPort),
     DATABASE_URL: buildPostgresUrl({
       user: params.appDbUser,
@@ -91,6 +100,9 @@ export function buildDesktopEnv(params: BuildDesktopEnvParams): Record<string, s
     JWT_ACCESS_SECRET: params.jwtAccessSecret,
     MODEL_KEY_ENCRYPTION_KEY: params.modelKeyEncryptionKey,
     FRONTEND_URL: frontendUrl,
+    // Keep CORS_ORIGINS strictly on http://localhost:<webPort> so NestJS production
+    // runtime-config stays hardened; DesktopReverseProxy maps genuine same-origin LAN
+    // requests (Origin === http://<Host>) to this canonical origin.
     CORS_ORIGINS: frontendUrl,
     ADMIN_EMAILS: params.adminEmails.map((e) => e.trim().toLowerCase()).filter(Boolean).join(','),
     RATE_LIMIT_ENABLED: 'true',

@@ -2,6 +2,7 @@ interface WizardContextResponse {
   appVersion: string;
   dataDir: string;
   tesseractBundled: boolean;
+  lanIps: string[];
   installChoices: {
     installTesseract: boolean;
     enableLmStudio: boolean;
@@ -38,6 +39,9 @@ interface WizardRunResponse {
     workspaces: Array<{ taxYear: number; taxClass: string }>;
     adminEmails: string[];
     ocrEnabled: boolean;
+    lanAccessEnabled: boolean;
+    lanUrls: string[];
+    webBaseUrl: string;
     lmStudioEnabled: boolean;
     lmStudioModel: string | null;
     lmStudioWarning: string | null;
@@ -285,6 +289,7 @@ interface Window {
       },
       includeDemoData: byId<HTMLInputElement>('include-demo-data').checked,
       enableOcr: tesseractBundled && byId<HTMLInputElement>('enable-ocr').checked,
+      enableLanAccess: byId<HTMLInputElement>('enable-lan-access').checked,
       lmStudio: {
         enabled: lmsEnabled,
         profile: selectedLmsProfile(),
@@ -312,6 +317,13 @@ interface Window {
     const servicesEl = byId<HTMLUListElement>('summary-services');
     servicesEl.textContent = '';
     const items = [
+      `Single-Port Reverse Proxy: ${
+        summary.lanAccessEnabled
+          ? summary.lanUrls.length > 0
+            ? `LAN Enabled (${summary.lanUrls.join(', ')})`
+            : `LAN Enabled (${summary.webBaseUrl})`
+          : `Local only (${summary.webBaseUrl})`
+      }`,
       'Embedded PostgreSQL Database: Running locally (127.0.0.1)',
       `Offline Tesseract OCR (EN/FR/DE): ${summary.ocrEnabled ? 'Enabled' : 'Disabled'}`,
       `LM Studio Local AI: ${
@@ -420,6 +432,12 @@ interface Window {
       ocrCheckbox.disabled = true;
       ocrText.textContent =
         'Not installed during setup. Native PDF text extraction works out of the box; re-run installer to add offline OCR.';
+    }
+
+    const lanText = byId<HTMLElement>('lan-status-text');
+    if (ctx.lanIps && ctx.lanIps.length > 0) {
+      const previewUrls = ctx.lanIps.map((ip) => `http://${ip}:13000`).join(', ');
+      lanText.textContent = `Other devices on your local network can open ${previewUrls} through this PC's single-port proxy. PostgreSQL, API, and LM Studio remain strictly on 127.0.0.1. Toggleable anytime from the system tray.`;
     }
 
     byId<HTMLInputElement>('enable-lmstudio').checked = ctx.installChoices.enableLmStudio;

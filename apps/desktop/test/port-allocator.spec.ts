@@ -20,9 +20,9 @@ describe('desktop port-allocator', () => {
     }
   });
 
-  test('allocates three distinct ports for PostgreSQL, API, and Web', async () => {
+  test('allocates four distinct ports for PostgreSQL, API, proxy Web, and internal Web', async () => {
     const ports = await allocateDesktopPorts();
-    const set = new Set([ports.pgPort, ports.apiPort, ports.webPort]);
-    assert.equal(set.size, 3);
+    const set = new Set([ports.pgPort, ports.apiPort, ports.webPort, ports.webInternalPort]);
+    assert.equal(set.size, 4);
   });
 });

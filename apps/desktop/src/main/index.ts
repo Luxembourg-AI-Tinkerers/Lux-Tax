@@ -93,11 +93,18 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
     throw new Error('Desktop configuration is incomplete; setup wizard is required.');
   }
 
-  // Re-verify preferred loopback ports in case another local process took one.
+  const lanAccessEnabled =
+    typeof setupState.lanAccessEnabled === 'boolean'
+      ? setupState.lanAccessEnabled
+      : storedEnv.LUXTAX_LAN_ACCESS === 'true';
+
+  // Re-verify preferred ports in case another local process took one.
   const ports = await allocateDesktopPorts({
     pgPort: setupState.ports.pg,
     apiPort: setupState.ports.api,
     webPort: setupState.ports.web,
+    webInternalPort: setupState.ports.webInternal ?? setupState.ports.web + 2,
+    lanAccessEnabled,
   });
 
   const migUrl = new URL(storedEnv.MIGRATION_DATABASE_URL);
@@ -107,7 +114,9 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
   const runtimeEnv = buildDesktopEnv({
     apiPort: ports.apiPort,
     webPort: ports.webPort,
+    webInternalPort: ports.webInternalPort,
     pgPort: ports.pgPort,
+    lanAccessEnabled,
     dbName,
     adminDbUser: decodeURIComponent(migUrl.username),
     adminDbPassword: decodeURIComponent(migUrl.password),
@@ -136,12 +145,21 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
   if (
     ports.pgPort !== setupState.ports.pg ||
     ports.apiPort !== setupState.ports.api ||
-    ports.webPort !== setupState.ports.web
+    ports.webPort !== setupState.ports.web ||
+    ports.webInternalPort !== setupState.ports.webInternal ||
+    storedEnv.TRUST_PROXY !== runtimeEnv.TRUST_PROXY ||
+    storedEnv.LUXTAX_LAN_ACCESS !== runtimeEnv.LUXTAX_LAN_ACCESS
   ) {
     writeDesktopEnvFile(desktopPaths.desktopEnvPath, runtimeEnv);
     writeSetupState(desktopPaths.setupStatePath, {
       ...setupState,
-      ports: { pg: ports.pgPort, api: ports.apiPort, web: ports.webPort },
+      lanAccessEnabled,
+      ports: {
+        pg: ports.pgPort,
+        api: ports.apiPort,
+        web: ports.webPort,
+        webInternal: ports.webInternalPort,
+      },
     });
   }
 
@@ -358,6 +376,23 @@ if (!gotSingleInstanceLock) {
     tray = createDesktopTray({
       iconPath: resolveTrayIconPath(),
       paths: desktopPaths,
+      getServiceUrls: () => latestUrls ?? supervisor.urls,
+      onToggleLanAccess: async (enabled: boolean) => {
+        const state = readSetupState(desktopPaths.setupStatePath);
+        const storedEnv = readDesktopEnvFile(desktopPaths.desktopEnvPath);
+        if (state) {
+          writeSetupState(desktopPaths.setupStatePath, { ...state, lanAccessEnabled: enabled });
+        }
+        if (storedEnv) {
+          writeDesktopEnvFile(desktopPaths.desktopEnvPath, {
+            ...storedEnv,
+            LUXTAX_LAN_ACCESS: enabled ? 'true' : 'false',
+          });
+        }
+        if (supervisor.isRunning) {
+          latestUrls = await supervisor.setLanAccess(enabled);
+        }
+      },
       onOpenWorkspace: () => {
         if (latestUrls) {
           openWorkspaceWindow(latestUrls);

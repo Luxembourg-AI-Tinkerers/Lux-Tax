@@ -4,6 +4,7 @@ export interface AllocatedDesktopPorts {
   readonly pgPort: number;
   readonly apiPort: number;
   readonly webPort: number;
+  readonly webInternalPort: number;
 }
 
 export function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
@@ -59,12 +60,22 @@ export async function allocateDesktopPorts(preferred?: {
   readonly pgPort?: number;
   readonly apiPort?: number;
   readonly webPort?: number;
+  readonly webInternalPort?: number;
+  readonly lanAccessEnabled?: boolean;
 }): Promise<AllocatedDesktopPorts> {
   const used = new Set<number>();
   const pgPort = await findAvailablePort(preferred?.pgPort ?? 55432, '127.0.0.1', 40, used);
   used.add(pgPort);
-  const webPort = await findAvailablePort(preferred?.webPort ?? 13000, '127.0.0.1', 40, used);
+  const proxyBindHost = preferred?.lanAccessEnabled ? '0.0.0.0' : '127.0.0.1';
+  const webPort = await findAvailablePort(preferred?.webPort ?? 13000, proxyBindHost, 40, used);
   used.add(webPort);
   const apiPort = await findAvailablePort(preferred?.apiPort ?? 13001, '127.0.0.1', 40, used);
-  return { pgPort, apiPort, webPort };
+  used.add(apiPort);
+  const webInternalPort = await findAvailablePort(
+    preferred?.webInternalPort ?? 13002,
+    '127.0.0.1',
+    40,
+    used,
+  );
+  return { pgPort, apiPort, webPort, webInternalPort };
 }

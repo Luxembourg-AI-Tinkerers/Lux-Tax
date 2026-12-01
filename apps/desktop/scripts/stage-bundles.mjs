@@ -253,9 +253,10 @@ async function main() {
     run('pnpm --filter @luxtax/contracts --filter @luxtax/validation --filter @luxtax/design-tokens --filter @luxtax/api-client --filter @luxtax/tax-engine run build');
     run('pnpm --filter @luxtax/api run build');
 
-    // 3. Build Next.js standalone bundle for desktop
+    // 3. Build Next.js standalone bundle for desktop (same-origin /api via single-port reverse proxy)
     run('pnpm --filter @luxtax/web run build', repoRoot, {
       LUXTAX_DESKTOP_BUILD: 'true',
+      NEXT_PUBLIC_SAME_ORIGIN_API: 'true',
       NEXT_TELEMETRY_DISABLED: '1',
     });
   }

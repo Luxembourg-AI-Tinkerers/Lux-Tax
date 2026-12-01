@@ -31,7 +31,7 @@ describe('provisioning-service', () => {
       restrictAcl: async () => {
         calls.push('restrictAcl');
       },
-      allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000 }),
+      allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000, webInternalPort: 13002 }),
       initPostgres: async () => {
         calls.push('initPostgres');
       },
@@ -81,7 +81,12 @@ describe('provisioning-service', () => {
       },
       startServices: async () => {
         calls.push('startServices');
-        return { apiBaseUrl: 'http://localhost:13001', webBaseUrl: 'http://localhost:13000' };
+        return {
+          apiBaseUrl: 'http://localhost:13000',
+          webBaseUrl: 'http://localhost:13000',
+          lanAccessEnabled: true,
+          lanUrls: ['http://192.168.1.50:13000'],
+        };
       },
     };
 
@@ -155,7 +160,7 @@ describe('provisioning-service', () => {
 
     const deps: ProvisioningDeps = {
       restrictAcl: async () => {},
-      allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000 }),
+      allocatePorts: async () => ({ pgPort: 55432, apiPort: 13001, webPort: 13000, webInternalPort: 13002 }),
       initPostgres: async () => {},
       startPostgres: async () => {},
       ensureDatabase: async () => {},
@@ -186,8 +191,10 @@ describe('provisioning-service', () => {
         };
       },
       startServices: async () => ({
-        apiBaseUrl: 'http://localhost:13001',
+        apiBaseUrl: 'http://localhost:13000',
         webBaseUrl: 'http://localhost:13000',
+        lanAccessEnabled: true,
+        lanUrls: [],
       }),
     };
 
