@@ -25,9 +25,16 @@ extraResources:
     to: tesseract
   - from: .staged/assets
     to: assets
+publish:
+  provider: github
+  owner: Luxembourg-AI-Tinkerers
+  repo: Lux-Tax
 win:
   target:
     - target: nsis
+      arch:
+        - x64
+    - target: zip
       arch:
         - x64
   icon: assets/icon.ico

@@ -1,6 +1,6 @@
 {
   "name": "@luxtax/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Lux-Tax Windows Desktop Application (Electron shell, embedded PostgreSQL, OCR & LM Studio setup)",
   "main": "dist/main/index.js",
@@ -17,7 +17,7 @@
     "stage": "node scripts/stage-bundles.mjs",
     "smoke-test": "node scripts/smoke-test-staged.mjs",
     "dev": "pnpm run build && electron .",
-    "dist:win": "pnpm run build && pnpm run stage && electron-builder --win nsis --x64 --config electron-builder.yml",
+    "dist:win": "pnpm run build && pnpm run stage && electron-builder --win nsis zip --x64 --publish never --config electron-builder.yml",
     "dist:dir": "pnpm run build && pnpm run stage && electron-builder --win --x64 --dir --config electron-builder.yml"
   },
   "dependencies": {

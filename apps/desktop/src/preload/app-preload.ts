@@ -8,7 +8,7 @@ function readArg(prefix: string): string | undefined {
 contextBridge.exposeInMainWorld('__LUXTAX_DESKTOP__', {
   isDesktop: true,
   apiBaseUrl: readArg('--luxtax-api-url=') ?? 'http://localhost:13001',
-  appVersion: readArg('--luxtax-version=') ?? '0.1.0',
+  appVersion: readArg('--luxtax-version=') ?? '0.2.0',
   ocrEnabled: readArg('--luxtax-ocr=') === '1',
   lmStudioEnabled: readArg('--luxtax-lmstudio=') === '1',
 });

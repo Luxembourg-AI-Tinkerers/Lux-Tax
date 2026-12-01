@@ -325,7 +325,9 @@ pnpm --filter @luxtax/mobile start
 
 ## Windows Desktop Executable & Installer
 
-Lux-Tax can be built into a self-contained Windows x64 installer (**`Lux-Tax-Setup-<version>.exe`**) that installs **`Lux-Tax.exe`** along with every required runtime prerequisite:
+Pre-built Windows x64 binaries (NSIS installer **`Lux-Tax-Setup-<version>.exe`**, portable archive **`Lux-Tax-<version>-x64.zip`**, and **`SHA256SUMS.txt`**) are published on [GitHub Releases](https://github.com/Luxembourg-AI-Tinkerers/Lux-Tax/releases/latest).
+
+You can also build the self-contained Windows x64 installer and portable ZIP locally (`apps/desktop/release/`):
 
 - **Zero external prerequisites required:** Bundles the Electron 35 desktop shell, standalone NestJS API, standalone Next.js 16 web server, trimmed portable PostgreSQL (13 core DLLs, private loopback port `55432`), and optional offline **Tesseract OCR (EN / FR / DE)**.
 - **Optional LM Studio Local AI tickbox:** Available in both the NSIS installer component page and the Setup Wizard — automatically installs LM Studio (`winget` or official silent installer), starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected GGUF model (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers the model(s) in `custom_ai_models`, wires `custom_ai_routes`, and allowlists `LOCAL_MODEL_ALLOWED_ORIGINS`.
@@ -341,7 +343,7 @@ pnpm desktop:stage
 # Run live end-to-end smoke test against staged runtime (Postgres + 23 migrations + seed + API + Web)
 pnpm --filter @luxtax/desktop run smoke-test
 
-# Build Windows NSIS installer into apps/desktop/release/Lux-Tax-Setup-<version>.exe
+# Build Windows NSIS installer + portable ZIP into apps/desktop/release/
 pnpm desktop:build
 ```
 

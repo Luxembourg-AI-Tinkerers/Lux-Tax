@@ -1,6 +1,10 @@
 # Lux-Tax Windows Desktop Executable & Installer
 
-Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`) packaged with an NSIS installer (`Lux-Tax-Setup-<version>.exe`).
+Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`) distributed on [GitHub Releases](https://github.com/Luxembourg-AI-Tinkerers/Lux-Tax/releases/latest) in two formats:
+
+- **Windows NSIS Installer (`Lux-Tax-Setup-<version>.exe`)** — Guided installation with optional offline Tesseract OCR & LM Studio checkboxes, Desktop/Start Menu shortcuts, data-preserving uninstaller, and automatic Setup Wizard launch.
+- **Portable Windows ZIP (`Lux-Tax-<version>-x64.zip`)** — Unzip to any writable folder and run `Lux-Tax.exe` directly without running an installer.
+- **Checksums (`SHA256SUMS.txt`)** — SHA-256 hashes for verifying downloaded binaries.
 
 ---
 
@@ -72,7 +76,7 @@ pnpm desktop:stage
 # 4. Run live end-to-end staged smoke test (embedded Postgres + 23 migrations + seed + API + Web)
 pnpm --filter @luxtax/desktop run smoke-test
 
-# 5. Build Windows NSIS installer into apps/desktop/release/Lux-Tax-Setup-<version>.exe
+# 5. Build Windows NSIS installer + portable ZIP into apps/desktop/release/
 pnpm desktop:build
 ```
 
