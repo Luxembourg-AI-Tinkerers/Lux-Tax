@@ -1,5 +1,5 @@
 import type { RulePackage } from './rules/types';
-import { fromCents, mulRate, sumCents, toCents } from './money';
+import { fromCents, sumCents, toCents } from './money';
 
 export type AssessmentMode = 'COLLECTIVE' | 'INDIVIDUAL_PURE' | 'INDIVIDUAL_REALLOCATION';
 

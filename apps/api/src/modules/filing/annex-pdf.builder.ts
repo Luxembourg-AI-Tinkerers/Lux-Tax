@@ -136,7 +136,7 @@ function coverPage(meta: AnnexPdfMeta, annexes: AnnexRequestDto[]): Page {
   y -= 12;
   const note =
     'Ces feuilles sont des documents de préparation. Elles reprennent les montants calculés par le dossier et laissent une colonne « case » à compléter avec le formulaire officiel ACD. Elles ne remplacent ni le formulaire officiel ni la signature du contribuable.';
-  y = wrap(page, note, MARGIN, y, 92, 9);
+  wrap(page, note, MARGIN, y, 92, 9);
 
   return page;
 }

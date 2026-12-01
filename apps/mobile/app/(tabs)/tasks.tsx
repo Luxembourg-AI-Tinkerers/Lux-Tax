@@ -15,7 +15,6 @@ import { WorkspaceReadinessDto, TaskSeverity } from '@luxtax/contracts';
 
 export default function MobileTasksScreen() {
   const [readiness, setReadiness] = useState<WorkspaceReadinessDto | null>(null);
-  const [householdId, setHouseholdId] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -24,7 +23,6 @@ export default function MobileTasksScreen() {
     const hhRes = await mobileApiClient.getHouseholds();
     if (hhRes.data && hhRes.data.length > 0) {
       const hId = hhRes.data[0].id;
-      setHouseholdId(hId);
 
       // Readiness is household-scoped, the questionnaire is workspace-scoped
       // (MOB-1/MOB-2): resolve both so no id crosses over.
@@ -83,8 +81,6 @@ export default function MobileTasksScreen() {
 
   const items = readiness?.missingItems || [];
   const blockers = items.filter((i) => i.severity === TaskSeverity.BLOCKER);
-  const warnings = items.filter((i) => i.severity === TaskSeverity.WARNING);
-  const recommendations = items.filter((i) => i.severity === TaskSeverity.RECOMMENDATION);
 
   return (
     <ScrollView

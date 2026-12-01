@@ -8,7 +8,6 @@ import {
   ReturnApprovalDto,
   ReturnVersionHistoryDto,
   ReturnVersionHistoryItemDto,
-  TaxClass,
   WorkspaceStatus,
 } from '@luxtax/contracts';
 import {

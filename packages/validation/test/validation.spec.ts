@@ -2,7 +2,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import {
   registerSchema,
-  loginSchema,
   createHouseholdSchema,
   inviteMemberSchema,
   initWorkspaceSchema,

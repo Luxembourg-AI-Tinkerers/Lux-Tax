@@ -96,7 +96,6 @@ export class LuxembourgTaxEngine {
       taxYear,
       taxClass,
       facts,
-      primaryUserId,
       spouseUserId,
       childrenWithModeration = 0,
       childrenWithBonification = 0,
@@ -153,7 +152,6 @@ export class LuxembourgTaxEngine {
       isMixedCouple && Boolean(params.mixedCoupleCollectiveRequested) && mixedProfessionalShare >= 0.9;
 
     // ------------------------------------------------- non-resident handling
-    let residentMethod = 'RESIDENT_RULES';
     let nonResidentInfo: TaxCalculationResultDto['nonResident'];
     let excludeForeignIncome = false;
     // Non-resident without assimilation: foreign income is not taxable at all.
@@ -200,7 +198,6 @@ export class LuxembourgTaxEngine {
       };
 
       if (!assimilationGranted) {
-        residentMethod = 'EXEMPTION_WITH_PROGRESSION';
         excludeForeignIncome = true;
         nonResidentForeignExcluded = true;
         unsupported.push(

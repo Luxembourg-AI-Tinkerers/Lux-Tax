@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { secureStorage } from '../src/lib/secure-storage';
@@ -6,7 +6,6 @@ import { mobileApiClient } from '../src/lib/api-client';
 
 export default function EntryScreen() {
   const router = useRouter();
-  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     async function checkAuth() {
@@ -23,7 +22,6 @@ export default function EntryScreen() {
         await secureStorage.clearTokens();
         router.replace('/(auth)/login');
       }
-      setChecking(false);
     }
 
     checkAuth();

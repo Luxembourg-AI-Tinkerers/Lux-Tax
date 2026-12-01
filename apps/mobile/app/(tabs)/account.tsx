@@ -19,7 +19,7 @@ export default function MobileAccountScreen() {
   const router = useRouter();
   const [household, setHousehold] = useState<HouseholdDto | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<HouseholdRole>(HouseholdRole.CO_FILER);
+  const inviteRole: HouseholdRole = HouseholdRole.CO_FILER;
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [biometricsEnabled, setBiometricsEnabled] = useState(true);
   const [loading, setLoading] = useState(true);

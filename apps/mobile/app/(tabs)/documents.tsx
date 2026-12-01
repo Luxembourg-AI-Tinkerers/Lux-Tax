@@ -10,7 +10,7 @@ import {
   Alert,
 } from 'react-native';
 import { mobileApiClient } from '../../src/lib/api-client';
-import { DocumentDto, DocumentVisibility, DocumentType, ExtractedFactDto, FactCategory } from '@luxtax/contracts';
+import { DocumentDto, DocumentVisibility, ExtractedFactDto, FactCategory } from '@luxtax/contracts';
 import { DocumentCameraScanner } from '../../src/components/DocumentCameraScanner';
 import { resolveWorkspace } from '../../src/lib/workspace';
 import { replayQueue } from '../../src/lib/queue-runtime';

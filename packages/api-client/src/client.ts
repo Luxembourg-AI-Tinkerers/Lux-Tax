@@ -46,7 +46,6 @@ import {
   UpdateFreelanceProfileDto,
   FreelanceMetricsDto,
   NotificationListDto,
-  NotificationDto,
   NotificationPreferenceDto,
   UpdateNotificationPreferencesDto,
   FilingRecordDto,

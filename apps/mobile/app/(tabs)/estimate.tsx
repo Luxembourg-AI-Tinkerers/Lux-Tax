@@ -17,7 +17,6 @@ import { TaxCalculationResultDto, TaxYearWorkspaceDto } from '@luxtax/contracts'
 export default function MobileEstimateScreen() {
   const [calcResult, setCalcResult] = useState<TaxCalculationResultDto | null>(null);
   const [workspace, setWorkspace] = useState<TaxYearWorkspaceDto | null>(null);
-  const [householdId, setHouseholdId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [calculating, setCalculating] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -28,7 +27,6 @@ export default function MobileEstimateScreen() {
     const resolved = await resolveWorkspace(mobileApiClient, 2025);
     if (!resolved.ok) {
       setWorkspace(null);
-      setHouseholdId(null);
       if (resolved.reason === 'NO_HOUSEHOLD') {
         Alert.alert('No household', resolved.message);
       }
@@ -37,7 +35,6 @@ export default function MobileEstimateScreen() {
       return;
     }
 
-    setHouseholdId(resolved.workspaceId);
     const wsRes = await mobileApiClient.getWorkspace(resolved.workspaceId, 2025);
     if (wsRes.data) setWorkspace(wsRes.data);
 
