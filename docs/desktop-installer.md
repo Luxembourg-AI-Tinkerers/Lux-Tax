@@ -34,8 +34,8 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
      - Toggle **LM Studio Local AI** (auto-installs LM Studio via `winget` or direct official Windows x64 silent installer fallback, starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected model profile, and wires `custom_ai_models` + `custom_ai_routes`):
        | Profile | Approx. Download | Model Slug(s) | Capabilities |
        |---|---|---|---|
-       | **Compact Multimodal (Recommended)** | ~3.0 GB | `qwen/qwen3-vl-4b` | Unified `TEXT` + `VISION` (`luxtax-vision`) |
-       | **High-Accuracy Vision + Text Pair** | ~6.5 GB | `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b` | Dedicated `VISION` + `TEXT` |
+       | **Compact Multimodal (Recommended)** | ~3.3 GB | `qwen/qwen3-vl-4b` | Unified `TEXT` + `VISION` (`luxtax-vision`) |
+       | **High-Accuracy Vision + Text Pair** | ~9.6 GB | `qwen/qwen3-vl-8b` + `qwen/qwen3.5-4b` | Dedicated `VISION` + `TEXT` |
        | **Custom Model Slug** | Varies | Any validated GGUF/HF handle (`^[a-zA-Z0-9._/:@-]+$`) | Custom |
      - Includes an offline fallback option (*"Finish tax setup even if model download fails"*) so a dropped network connection never blocks tax filing.
    - **Step 4 — Live Provisioning:**
@@ -68,7 +68,7 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
 # 1. Install workspace dependencies (including Electron & electron-builder)
 pnpm install
 
-# 2. Run desktop unit tests (25 specs)
+# 2. Run desktop unit tests (26 specs)
 pnpm --filter @luxtax/desktop test
 
 # 3. Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR (EN/FR/DE)

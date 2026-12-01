@@ -161,7 +161,7 @@ EXPO_PUSH_ENDPOINT=              # override for a proxy or test server
 
 **Desktop LM Studio orchestration (`apps/desktop/src/main/lmstudio-manager.ts`)**
 - Opt-in during Windows NSIS installation and the first-run Setup Wizard.
-- Installs LM Studio via `winget` (or direct Windows x64 silent installer fallback), starts the headless daemon (`lms daemon up`) and loopback server (`lms server start --bind 127.0.0.1 --port 1234`), downloads & loads the chosen GGUF model profile (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers `mdl-lmstudio-vision` in `custom_ai_models`, updates `custom_ai_routes`, and sets `LOCAL_MODEL_ALLOWED_ORIGINS` in `%LOCALAPPDATA%\Lux-Tax\config\desktop.env`. See [desktop-installer.md](../desktop-installer.md).
+- Installs LM Studio via `winget` (or direct Windows x64 silent installer fallback), starts the headless daemon (`lms daemon up`) and loopback server (`lms server start --bind 127.0.0.1 --port 1234`), downloads & loads the chosen GGUF model profile (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen3-vl-8b` + `qwen/qwen3.5-4b`, or a custom slug), registers `mdl-lmstudio-vision` in `custom_ai_models`, updates `custom_ai_routes`, and sets `LOCAL_MODEL_ALLOWED_ORIGINS` in `%LOCALAPPDATA%\Lux-Tax\config\desktop.env`. See [desktop-installer.md](../desktop-installer.md).
 
 **Data classes.** `PUBLIC` < `SYNTHETIC` < `REDACTED_CUSTOMER` < `CUSTOMER_DOCUMENT` (unredacted scans). A route may only call a model cleared for the data it would send; an unknown class on either side permits nothing (fail closed). The admin console exposes the class per model and route.
 

@@ -5,6 +5,7 @@ import {
   parseDownloadProgress,
   parseLmsModelsJson,
   resolveProfileModels,
+  stripAnsi,
   validateModelSlug,
 } from '../src/main/lmstudio-manager';
 
@@ -23,11 +24,19 @@ describe('lmstudio-manager', () => {
     assert.equal(compact.textSlug, undefined);
 
     const pair = resolveProfileModels({ profile: 'high-accuracy-pair' });
-    assert.ok(pair.visionSlug);
-    assert.ok(pair.textSlug);
+    assert.equal(pair.visionSlug, 'qwen/qwen3-vl-8b');
+    assert.equal(pair.textSlug, 'qwen/qwen3.5-4b');
 
     const custom = resolveProfileModels({ profile: 'custom', customVisionSlug: 'org/my-vlm@q4_k_m' });
     assert.equal(custom.visionSlug, 'org/my-vlm@q4_k_m');
+  });
+
+  test('strips ANSI CSI and cursor escape sequences from lms CLI output', () => {
+    const raw = '\x1b[0K ⠋ Resolving download plan...\x1b[0K \x1b[?25h Error: Failed to resolve artifact';
+    assert.equal(
+      stripAnsi(raw).replace(/\s+/g, ' ').trim(),
+      '⠋ Resolving download plan... Error: Failed to resolve artifact',
+    );
   });
 
   test('parses download percentage from lms get output lines', () => {

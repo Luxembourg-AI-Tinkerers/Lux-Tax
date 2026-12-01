@@ -10,7 +10,7 @@
 [![Expo](https://img.shields.io/badge/Expo-v52-000020.svg)](https://expo.dev/)
 [![Electron](https://img.shields.io/badge/Electron-42-47848F.svg)](https://www.electronjs.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748.svg)](https://www.prisma.io/)
-[![Tests](https://img.shields.io/badge/tests-979%20collected-brightgreen.svg)](#testing--quality-assurance)
+[![Tests](https://img.shields.io/badge/tests-980%20collected-brightgreen.svg)](#testing--quality-assurance)
 
 A secure, collaborative personal income tax workspace for individuals and joint-filing households subject to Luxembourg Personal Income Tax (*Impôt sur le revenu des personnes physiques* — IRPP / *Administration des contributions directes* — ACD).
 
@@ -331,7 +331,7 @@ You can also build the self-contained Windows x64 installer and portable ZIP loc
 
 - **Zero external prerequisites required:** Bundles the Electron 42 desktop shell, standalone NestJS API, standalone Next.js 16 web server, trimmed portable PostgreSQL (13 core DLLs, private loopback port `55432`), and optional offline **Tesseract OCR (EN / FR / DE)**.
 - **Single-port local network (LAN) reverse proxy:** All backend services (PostgreSQL `55432`, NestJS API `13001`, Next.js `13002`, LM Studio `1234`) stay strictly on `127.0.0.1` on the host PC, while a single HTTP reverse proxy on port `13000` serves both the UI (`/*`) and API (`/api/*`) to phones and laptops on your local network as thin clients. Toggleable anytime from the Setup Wizard or System Tray (with one-click copy of `http://<lan-ip>:13000`).
-- **Optional LM Studio Local AI tickbox:** Available in both the NSIS installer component page and the Setup Wizard — automatically installs LM Studio (`winget` or official silent installer), starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected GGUF model (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers the model(s) in `custom_ai_models`, wires `custom_ai_routes`, and allowlists `LOCAL_MODEL_ALLOWED_ORIGINS`.
+- **Optional LM Studio Local AI tickbox:** Available in both the NSIS installer component page and the Setup Wizard — automatically installs LM Studio (`winget` or official silent installer), starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected GGUF model (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen3-vl-8b` + `qwen/qwen3.5-4b`, or a custom slug), registers the model(s) in `custom_ai_models`, wires `custom_ai_routes`, and allowlists `LOCAL_MODEL_ALLOWED_ORIGINS`.
 - **Branded First-Run Setup Wizard & Auto-Seeding:** Launches automatically after installation and prompts for:
   1. **Account Type:** *Taxpayer (Personal / Single)*, *Joint Household (2 Spouses)*, *Platform Admin + Taxpayer*, or *Admin + Separate Taxpayer*.
   2. **Credentials & Tax Workspace:** Verified account(s) (hashed with Argon2id via stdin JSON — never CLI args), Household name, Tax Year (`2025` / `2026`), Tax Class (`CLASS_1` / `CLASS_1A` / `CLASS_2`), Residence, and optional starter demo data.
@@ -545,7 +545,7 @@ Measured on 2026-12-01 in this workspace:
 | API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **470 collected, 468 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
 | Mobile | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/mobile/test/*.spec.ts` | **134 / 134** |
 | Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **93 / 93** (React 19 `react-test-renderer`, same instance as the app) |
-| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run verify:packaged` | **25 / 25** unit specs + **isolated packaged E2E test** (copies `Lux-Tax.exe` outside the repo into `%TEMP%` and runs full provisioning, retry recovery, PostgreSQL + 23 migrations, Argon2id login, API, and Next.js standalone) |
+| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run verify:packaged` | **26 / 26** unit specs + **isolated packaged E2E test** (copies `Lux-Tax.exe` outside the repo into `%TEMP%` and runs full provisioning, retry recovery, PostgreSQL + 23 migrations, Argon2id login, API, and Next.js standalone) |
 
 The root scripts:
 

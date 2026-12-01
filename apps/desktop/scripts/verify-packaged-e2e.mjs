@@ -60,6 +60,7 @@ const asarRoot = path.join(resourcesDir, 'app.asar');
 const pkg = require(path.join(asarRoot, 'package.json'));
 const { resolveDesktopPaths } = require(path.join(asarRoot, 'dist/main/paths.js'));
 const { wizardSubmissionSchema } = require(path.join(asarRoot, 'dist/main/wizard-schema.js'));
+const { LMSTUDIO_MODEL_PROFILES, stripAnsi } = require(path.join(asarRoot, 'dist/main/lmstudio-manager.js'));
 const { stopCluster, readRunningClusterPort } = require(path.join(asarRoot, 'dist/main/postgres-manager.js'));
 const { DesktopServiceSupervisor } = require(path.join(asarRoot, 'dist/main/service-supervisor.js'));
 const { createDefaultProvisioningDeps, runInitialProvisioning } = require(path.join(asarRoot, 'dist/main/provisioning-service.js'));
@@ -115,7 +116,9 @@ async function main() {
 
   const parsed = wizardSubmissionSchema.safeParse(rawSubmission);
   assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues));
-  console.log('PASS: wizardSubmissionSchema accepted pre-provisioning payload.');
+  assert.equal(LMSTUDIO_MODEL_PROFILES['high-accuracy-pair'].visionSlug, 'qwen/qwen3-vl-8b');
+  assert.equal(stripAnsi('\\x1b[0KError: test\\x1b[?25h'), 'Error: test');
+  console.log('PASS: wizardSubmissionSchema and verified LM Studio profiles passed inside app.asar.');
 
   const supervisor = new DesktopServiceSupervisor();
   const baseDeps = createDefaultProvisioningDeps(supervisor);

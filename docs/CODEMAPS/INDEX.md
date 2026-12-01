@@ -134,7 +134,7 @@ Upload (base64 JSON, ≤10 MiB decoded)
 
 | Document | Status | Notes |
 |---|---|---|
-| `README.md` | **current** | Updated for desktop v0.2.4 on 2026-12-01 |
+| `README.md` | **current** | Updated for desktop v0.2.5 on 2026-12-01 |
 | `docs/api.md` | **current** | Generated from controllers + Zod schemas |
 | `docs/CODEMAPS/*` | **current** | Eight maps: architecture, modules, files, backend, database, frontend, integrations, workers + this index |
 | `docs/document-automation.md` | **current** | Phases DA-1…DA-10 measured; route names match code |
@@ -170,7 +170,7 @@ node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json \
   --test apps/api/test/*.spec.ts
 
-# Mobile (134), web (93 / 93, React 19 renderer), and desktop (25 / 25)
+# Mobile (134), web (93 / 93, React 19 renderer), and desktop (26 / 26)
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
   --test apps/mobile/test/*.spec.ts
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json \

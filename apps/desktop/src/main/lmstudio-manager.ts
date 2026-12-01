@@ -22,21 +22,21 @@ export const LMSTUDIO_MODEL_PROFILES: Record<
 > = {
   'compact-multimodal': {
     id: 'compact-multimodal',
-    label: 'Compact Multimodal (Recommended — ~3.0 GB)',
+    label: 'Compact Multimodal (Recommended — ~3.3 GB)',
     description:
       'Single Qwen3-VL-4B GGUF model handling both photographed/scanned documents (Vision) and structured text extraction locally.',
-    approxSizeGb: 3.0,
+    approxSizeGb: 3.3,
     visionSlug: 'qwen/qwen3-vl-4b',
     visionDisplayName: 'LM Studio Local Vision (Qwen3-VL-4B)',
   },
   'high-accuracy-pair': {
     id: 'high-accuracy-pair',
-    label: 'High-Accuracy Vision + Text Pair (~6.5 GB)',
+    label: 'High-Accuracy Vision + Text Pair (~9.6 GB)',
     description:
-      'Dedicated Qwen2.5-VL-7B vision model for complex scans/PDFs paired with Qwen3.5-4B for structured extraction.',
-    approxSizeGb: 6.5,
-    visionSlug: 'qwen/qwen2.5-vl-7b-instruct',
-    visionDisplayName: 'LM Studio Local Vision (Qwen2.5-VL-7B)',
+      'Dedicated Qwen3-VL-8B vision model for complex scans/PDFs paired with Qwen3.5-4B for structured extraction.',
+    approxSizeGb: 9.6,
+    visionSlug: 'qwen/qwen3-vl-8b',
+    visionDisplayName: 'LM Studio Local Vision (Qwen3-VL-8B)',
     textSlug: 'qwen/qwen3.5-4b',
     textDisplayName: 'LM Studio Local Extractor (Qwen3.5-4B)',
   },
@@ -123,8 +123,17 @@ export function resolveProfileModels(params: {
   };
 }
 
+const ANSI_ESCAPE_RE = new RegExp(
+  `${String.fromCharCode(0x1b)}(?:\\[[0-9;?]*[ -/]*[@-~]|\\][^${String.fromCharCode(0x07)}]*(?:${String.fromCharCode(0x07)}|${String.fromCharCode(0x1b)}\\\\))`,
+  'g',
+);
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, '');
+}
+
 export function parseDownloadProgress(line: string): number | null {
-  const match = line.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+  const match = stripAnsi(line).match(/(\d{1,3}(?:\.\d+)?)\s*%/);
   if (!match) return null;
   const pct = Math.round(Number(match[1]));
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
@@ -232,12 +241,14 @@ function runStreaming(
     }, timeoutMs);
 
     const handleChunk = (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
+      const text = stripAnsi(chunk.toString('utf8'));
       for (const rawLine of text.split(/\r?\n|\r/)) {
         const line = rawLine.trim();
         if (!line) continue;
-        tailLines.push(line);
-        if (tailLines.length > 20) tailLines.shift();
+        if (tailLines[tailLines.length - 1] !== line) {
+          tailLines.push(line);
+          if (tailLines.length > 20) tailLines.shift();
+        }
         onLine(line);
       }
     };
@@ -250,7 +261,9 @@ function runStreaming(
     });
     child.once('close', (code) => {
       clearTimeout(timer);
-      resolve({ code: code ?? 1, tail: tailLines.join('\n') });
+      const errorLines = tailLines.filter((l) => /\berror:/i.test(l));
+      const summary = errorLines.length > 0 ? errorLines.join('\n') : tailLines.slice(-5).join('\n');
+      resolve({ code: code ?? 1, tail: summary });
     });
   });
 }
@@ -411,7 +424,7 @@ export async function ensureDaemonAndServer(
     30_000,
   );
   if (serverRes.code !== 0 && !/already running/i.test(`${serverRes.stdout} ${serverRes.stderr}`)) {
-    throw new Error(`Failed to start LM Studio server: ${serverRes.stderr || serverRes.stdout}`);
+    throw new Error(`Failed to start LM Studio server: ${stripAnsi(serverRes.stderr || serverRes.stdout).trim()}`);
   }
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -475,7 +488,7 @@ async function ensureModelDownloadedAndLoaded(
     180_000,
   );
   if (loadRes.code !== 0 && !/already loaded/i.test(`${loadRes.stdout} ${loadRes.stderr}`)) {
-    throw new Error(`Failed to load model ${modelKey}: ${loadRes.stderr || loadRes.stdout}`);
+    throw new Error(`Failed to load model ${modelKey}: ${stripAnsi(loadRes.stderr || loadRes.stdout).trim()}`);
   }
   return modelKey;
 }
