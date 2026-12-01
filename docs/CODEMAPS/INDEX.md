@@ -134,7 +134,7 @@ Upload (base64 JSON, ≤10 MiB decoded)
 
 | Document | Status | Notes |
 |---|---|---|
-| `README.md` | **current** | Rebuilt from code on 2026-11-19 |
+| `README.md` | **current** | Updated for desktop v0.2.3 on 2026-12-01 |
 | `docs/api.md` | **current** | Generated from controllers + Zod schemas |
 | `docs/CODEMAPS/*` | **current** | Eight maps: architecture, modules, files, backend, database, frontend, integrations, workers + this index |
 | `docs/document-automation.md` | **current** | Phases DA-1…DA-10 measured; route names match code |
@@ -166,15 +166,16 @@ node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
   --test packages/design-tokens/test/*.spec.ts
 
-# API unit/integration (449 collected; 2 real-OCR tests skip without Tesseract)
-node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
+# API unit/integration (470 collected; 2 real-OCR tests skip without Tesseract)
+node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json \
   --test apps/api/test/*.spec.ts
 
-# Mobile (134) and web (80 / 80, React 19 renderer)
+# Mobile (134), web (93 / 93, React 19 renderer), and desktop (22 / 22)
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json \
   --test apps/mobile/test/*.spec.ts
 node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json \
   --test apps/web/test/*.spec.ts
+pnpm --filter @luxtax/desktop test
 
 # Builds
 pnpm --filter @luxtax/web build

@@ -8,9 +8,9 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-12-ea2845.svg)](https://nestjs.com/)
 [![Expo](https://img.shields.io/badge/Expo-v52-000020.svg)](https://expo.dev/)
-[![Electron](https://img.shields.io/badge/Electron-35-47848F.svg)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-42-47848F.svg)](https://www.electronjs.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748.svg)](https://www.prisma.io/)
-[![Tests](https://img.shields.io/badge/tests-962%20collected-brightgreen.svg)](#testing--quality-assurance)
+[![Tests](https://img.shields.io/badge/tests-976%20collected-brightgreen.svg)](#testing--quality-assurance)
 
 A secure, collaborative personal income tax workspace for individuals and joint-filing households subject to Luxembourg Personal Income Tax (*Impôt sur le revenu des personnes physiques* — IRPP / *Administration des contributions directes* — ACD).
 
@@ -121,7 +121,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 |-------------|-----------|-------------------|------|
 | **API** | `apps/api` | NestJS 12, Fastify 5, Prisma 7, PostgreSQL, Argon2id, Tesseract OCR | `3001` |
 | **Web** | `apps/web` | Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide | `3000` |
-| **Desktop** | `apps/desktop` | Electron 42, NSIS installer, embedded PostgreSQL, Setup Wizard, LM Studio CLI | `13000` / `13001` / `55432` (loopback) |
+| **Desktop** | `apps/desktop` | Electron 42, NSIS installer, embedded PostgreSQL, Setup Wizard, LM Studio CLI | `13000` (proxy) → `13001` / `13002` / `55432` (loopback) |
 | **Mobile** | `apps/mobile` | Expo SDK 52, React Native 0.76, Expo Router 4, SecureStore, Camera | Metro (`8081`) |
 
 > **Redis is not required.** `ioredis` remains a dependency of the API package, but no module imports or connects to it. Rate limiting is an in-process token bucket; the notification outbox is PostgreSQL-backed. A `REDIS_URL` variable is accepted but unused.
@@ -213,7 +213,7 @@ tax-app/
 ### 1. Clone and Install Dependencies
 
 ```bash
-git clone https://github.com/Pen-Tester-ORG/Lux-Tax.git
+git clone https://github.com/Luxembourg-AI-Tinkerers/Lux-Tax.git
 cd Lux-Tax
 
 # Install every workspace package, including apps/mobile
@@ -335,7 +335,7 @@ You can also build the self-contained Windows x64 installer and portable ZIP loc
 - **Branded First-Run Setup Wizard & Auto-Seeding:** Launches automatically after installation and prompts for:
   1. **Account Type:** *Taxpayer (Personal / Single)*, *Joint Household (2 Spouses)*, *Platform Admin + Taxpayer*, or *Admin + Separate Taxpayer*.
   2. **Credentials & Tax Workspace:** Verified account(s) (hashed with Argon2id via stdin JSON — never CLI args), Household name, Tax Year (`2025` / `2026`), Tax Class (`CLASS_1` / `CLASS_1A` / `CLASS_2`), Residence, and optional starter demo data.
-  3. **Automatic Provisioning:** Generates unique per-install secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, random DB passwords), applies all 23 SQL migrations, creates a least-privilege `luxtax_app` runtime DB role (preserving append-only audit trails), locks `%LOCALAPPDATA%\Lux-Tax\config` and `pgdata` with user-only Windows ACLs, and launches directly into the workspace with zero Windows Firewall popups (`127.0.0.1` loopback-only).
+  3. **Automatic Provisioning:** Generates unique per-install secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, random DB passwords), applies all 23 SQL migrations, creates a least-privilege `luxtax_app` runtime DB role (preserving append-only audit trails), locks `%LOCALAPPDATA%\Lux-Tax\config` and `pgdata` with user-only Windows ACLs, and launches directly into the workspace (zero Windows Firewall popups in loopback-only mode, or single-port Private-network access on port `13000` when LAN Access is enabled).
 
 ```powershell
 # Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR
@@ -542,10 +542,10 @@ Measured on 2026-12-01 in this workspace:
 | Tax engine | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/tax-engine/test/*.spec.ts` | **214 / 214** |
 | Validation | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/validation/test/*.spec.ts` | **34 / 34** |
 | Design tokens & translations | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/design-tokens/test/*.spec.ts` | **9 / 9** |
-| API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **465 collected, 463 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
+| API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **470 collected, 468 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
 | Mobile | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/mobile/test/*.spec.ts` | **134 / 134** |
-| Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **92 / 92** (React 19 `react-test-renderer`, same instance as the app) |
-| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run smoke-test` | **14 / 14** unit specs + **live staged end-to-end smoke test** under packaged `Lux-Tax.exe` (PostgreSQL + 23 migrations + seed + API + Next.js standalone) |
+| Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **93 / 93** (React 19 `react-test-renderer`, same instance as the app) |
+| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run smoke-test` | **22 / 22** unit specs + **live staged end-to-end smoke test** under packaged `Lux-Tax.exe` (PostgreSQL + 23 migrations + seed + API + Next.js standalone) |
 
 The root scripts:
 
