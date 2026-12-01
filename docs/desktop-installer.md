@@ -28,8 +28,9 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
    - **Step 2 — Account Credentials & Tax Workspace:**
      - Validates names, emails, and passwords live against `@luxtax/validation`'s `registerSchema` (≥ 8 chars, letter + number, rejects common passwords).
      - Configures Household Name, Tax Year (`2025` / `2026`), Tax Class (`CLASS_1` / `CLASS_1A` / `CLASS_2`), Residence (`RESIDENT` / `NON_RESIDENT`), and optional starter demo facts.
-   - **Step 3 — Offline OCR & LM Studio Local AI Integration:**
+   - **Step 3 — Local Network, Offline OCR & LM Studio Local AI Integration:**
      - Toggle bundled offline Tesseract OCR (EN/FR/DE).
+     - Toggle **Local Network (LAN) Access — Single-Port Reverse Proxy** (enabled by default; exposes one HTTP port, default `13000`, so phones and laptops on your local network can use Lux-Tax as thin clients while backend services stay locked to `127.0.0.1` — shows a live preview of detected `http://<lan-ip>:13000` URLs and can be toggled anytime from the system tray).
      - Toggle **LM Studio Local AI** (auto-installs LM Studio via `winget` or direct official Windows x64 silent installer fallback, starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected model profile, and wires `custom_ai_models` + `custom_ai_routes`):
        | Profile | Approx. Download | Model Slug(s) | Capabilities |
        |---|---|---|---|
@@ -43,17 +44,17 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
      - Initializes & starts embedded PostgreSQL (`127.0.0.1`, default port `55432` with auto-fallback).
      - Applies all **23 SQL migrations** via the pure-Node Prisma-compatible runner (`migrate-cli.js`) and creates least-privilege role `luxtax_app` (`NOSUPERUSER`, excluded from `luxtax_audit_purge`).
      - Seeds accounts, households, workspaces, demo data, and LM Studio routes via **stdin JSON** (`seed-cli.js` — passwords never appear in CLI arguments).
-     - Starts the NestJS API + Next.js standalone UI under Electron's Node runtime (`ELECTRON_RUN_AS_NODE=1`) and verifies `GET /api/health/ready`.
-   - **Step 5 — Ready:** Displays provisioned account(s) & active integrations, then opens the native Lux-Tax desktop window.
+     - Starts the loopback-only NestJS API (`13001`) + Next.js standalone UI (`13002`) behind the single-port HTTP reverse proxy (`13000`) under Electron's Node runtime (`ELECTRON_RUN_AS_NODE=1`) and verifies `GET /api/health/ready`.
+   - **Step 5 — Ready:** Displays provisioned account(s), local/LAN proxy URL(s), and active integrations, then opens the native Lux-Tax desktop window.
 3. **Subsequent Launches (`Lux-Tax.exe`)**:
-   - Skips the Setup Wizard, shows a lightweight splash screen while starting embedded PostgreSQL, auto-applies any newly shipped migrations after app upgrades, starts API + Web on loopback-only ports, optionally warms up LM Studio in the background, and opens straight into the workspace.
-   - Minimizes to the Windows system tray with quick actions for **Open Workspace**, **Start/Stop LM Studio**, **Backup Tax Database (.sql)...**, **Add Account / Reconfigure Integrations**, **Open Data/Logs Folder**, and **Quit Lux-Tax** (graceful shutdown of Web, API, and `pg_ctl -m fast stop`).
+   - Skips the Setup Wizard, shows a lightweight splash screen while starting embedded PostgreSQL, auto-applies any newly shipped migrations after app upgrades, starts the loopback-only API + Web services behind the single-port reverse proxy (`13000`, bound to `0.0.0.0` when LAN Access is enabled or `127.0.0.1` when disabled), optionally warms up LM Studio in the background, and opens straight into the workspace.
+   - Minimizes to the Windows system tray with quick actions for **Open Lux-Tax Workspace**, **Copy Local Network URL**, **Enable / Disable Local Network (LAN) Access** (toggles live without restarting PostgreSQL, API, or Web), **Start/Stop LM Studio Local Server**, **Backup Tax Database (.sql)...**, **Add Account / Reconfigure Integrations...**, **Open Local Data Folder**, **Open Logs Folder**, and **Quit Lux-Tax** (graceful shutdown of proxy, Web, API, and `pg_ctl -m fast stop`).
 
 ---
 
 ## Security Invariants
 
-- **Loopback-only networking (`127.0.0.1`):** Embedded PostgreSQL, NestJS API (`HOST=127.0.0.1`), Next.js standalone (`HOSTNAME=127.0.0.1`), and LM Studio (`--bind 127.0.0.1`) never listen on LAN interfaces — preventing Windows Firewall prompts and protecting tax data on shared Wi-Fi.
+- **Loopback-only backend services & single-port proxy:** Embedded PostgreSQL (`55432`), NestJS API (`HOST=127.0.0.1:13001`), Next.js standalone (`HOSTNAME=127.0.0.1:13002`), and LM Studio (`--bind 127.0.0.1:1234`) always remain strictly on `127.0.0.1`. When LAN Access is enabled, only the single-port HTTP reverse proxy (`0.0.0.0:13000`) accepts local network thin clients — mapping `/api/*` to the API and `/*` to Next.js, rewriting genuine same-origin LAN `Origin` headers while leaving cross-site origins blocked, rejecting path-traversal/control characters, and stripping client-supplied `X-Forwarded-*` headers so `TRUST_PROXY=127.0.0.1` records real client socket IPs. Disabling LAN Access binds the proxy to `127.0.0.1` with zero Windows Firewall prompts.
 - **Per-install random secrets:** `JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, and PostgreSQL passwords are generated via `crypto.randomBytes` on the user's machine. User login passwords are piped over stdin to `seed-cli.js`, hashed with Argon2id, and never written to disk in plaintext.
 - **Least-privilege DB role:** Runtime API connections authenticate as `luxtax_app` (`NOSUPERUSER`, NOT a member of `luxtax_audit_purge`), preserving the append-only audit trail trigger (M4 / API-10).
 - **Narrow SSRF allowlist:** When LM Studio is enabled in production desktop mode, `LOCAL_MODEL_ALLOWED_ORIGINS` allowlists ONLY `http://127.0.0.1:<port>` and `http://localhost:<port>`; cloud metadata IPs, RFC1918 LAN ranges, and other loopback ports remain blocked.
@@ -67,7 +68,7 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
 # 1. Install workspace dependencies (including Electron & electron-builder)
 pnpm install
 
-# 2. Run desktop unit tests (14 specs)
+# 2. Run desktop unit tests (22 specs)
 pnpm --filter @luxtax/desktop test
 
 # 3. Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR (EN/FR/DE)

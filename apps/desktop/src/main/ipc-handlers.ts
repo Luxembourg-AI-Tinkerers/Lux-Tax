@@ -1,14 +1,8 @@
 import { ipcMain, type BrowserWindow } from 'electron';
-import { z } from 'zod';
-import { bootstrapSeedSchema } from '@luxtax/validation';
 import { readInstallChoices, type DesktopSetupState } from './config-store';
 import { listLanIpv4Addresses } from './lan-proxy';
 import { isTesseractBundled, type DesktopPaths } from './paths';
-import {
-  LMSTUDIO_MODEL_PROFILES,
-  detectLmStudioStatus,
-  validateModelSlug,
-} from './lmstudio-manager';
+import { LMSTUDIO_MODEL_PROFILES, detectLmStudioStatus } from './lmstudio-manager';
 import {
   createDefaultProvisioningDeps,
   runInitialProvisioning,
@@ -17,47 +11,7 @@ import {
   type SetupWizardSubmission,
 } from './provisioning-service';
 import type { DesktopServiceSupervisor } from './service-supervisor';
-
-const wizardSubmissionSchema = bootstrapSeedSchema.and(
-  z.object({
-    enableOcr: z.boolean().default(true),
-    enableLanAccess: z.boolean().default(true),
-    lmStudio: z
-      .object({
-        enabled: z.boolean().default(false),
-        profile: z.enum(['compact-multimodal', 'high-accuracy-pair', 'custom']).default('compact-multimodal'),
-        customVisionSlug: z.string().trim().optional(),
-        customTextSlug: z.string().trim().optional(),
-        port: z.number().int().min(1024).max(65535).default(1234),
-        autoStart: z.boolean().default(true),
-        continueOnError: z.boolean().default(false),
-      })
-      .superRefine((cfg, ctx) => {
-        if (cfg.enabled && cfg.profile === 'custom') {
-          try {
-            validateModelSlug(cfg.customVisionSlug ?? '');
-          } catch (e) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['customVisionSlug'],
-              message: e instanceof Error ? e.message : 'Invalid custom vision model slug',
-            });
-          }
-          if (cfg.customTextSlug?.trim()) {
-            try {
-              validateModelSlug(cfg.customTextSlug);
-            } catch (e) {
-              ctx.addIssue({
-                code: 'custom',
-                path: ['customTextSlug'],
-                message: e instanceof Error ? e.message : 'Invalid custom text model slug',
-              });
-            }
-          }
-        }
-      }),
-  }),
-);
+import { wizardSubmissionSchema } from './wizard-schema';
 
 export function registerWizardIpcHandlers(params: {
   readonly paths: DesktopPaths;
