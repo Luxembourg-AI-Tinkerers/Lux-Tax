@@ -79,7 +79,7 @@ Shared packages:
 |---|---|---|
 | `apps/api` | NestJS API | `src/main.ts` → `src/app.module.ts` |
 | `apps/web` | Next.js App Router client | `src/app/layout.tsx`, `src/app/page.tsx` |
-| `apps/desktop` | Electron 35 Windows desktop app & NSIS installer | `src/main/index.ts`, `src/wizard/index.html` |
+| `apps/desktop` | Electron 42 Windows desktop app & NSIS installer | `src/main/index.ts`, `src/wizard/index.html` |
 | `apps/mobile` | Expo Router client | `app/_layout.tsx`, `app/index.tsx` |
 | `packages/tax-engine` | Deterministic tax calculations | `src/index.ts` → `src/engine.ts` |
 | `packages/contracts` | Shared types | `src/index.ts` |

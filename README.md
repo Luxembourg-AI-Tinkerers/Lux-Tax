@@ -14,7 +14,7 @@
 
 A secure, collaborative personal income tax workspace for individuals and joint-filing households subject to Luxembourg Personal Income Tax (*Impôt sur le revenu des personnes physiques* — IRPP / *Administration des contributions directes* — ACD).
 
-Available as a responsive **Next.js 16** web application, a **NestJS 12** backend API with PostgreSQL and Prisma 7, a self-contained **Windows Desktop installer & `.exe`** (`apps/desktop`, Electron 35 with embedded PostgreSQL, optional offline Tesseract OCR, and opt-in LM Studio local AI provisioning), and native **Expo 52 / React Native 0.76** iOS and Android clients. The tax engine is a pure, deterministic TypeScript package with versioned rule sets for tax years **2025**, **2026**, and a **2028 single-class preview**.
+Available as a responsive **Next.js 16** web application, a **NestJS 12** backend API with PostgreSQL and Prisma 7, a self-contained **Windows Desktop installer & `.exe`** (`apps/desktop`, Electron 42 with embedded PostgreSQL, optional offline Tesseract OCR, and opt-in LM Studio local AI provisioning), and native **Expo 52 / React Native 0.76** iOS and Android clients. The tax engine is a pure, deterministic TypeScript package with versioned rule sets for tax years **2025**, **2026**, and a **2028 single-class preview**.
 
 ---
 
@@ -100,7 +100,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 ├── apps/
 │   ├── api/             # NestJS 12 + Fastify 5 API, Prisma 7, PostgreSQL
 │   ├── web/             # Next.js 16 (App Router) + React 19 + Tailwind CSS v4
-│   ├── desktop/         # Electron 35 Windows .exe & NSIS installer (embedded Postgres, OCR, LM Studio)
+│   ├── desktop/         # Electron 42 Windows .exe & NSIS installer (embedded Postgres, OCR, LM Studio)
 │   └── mobile/          # Expo SDK 52 / React Native 0.76 (iOS & Android)
 │
 ├── packages/
@@ -121,7 +121,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 |-------------|-----------|-------------------|------|
 | **API** | `apps/api` | NestJS 12, Fastify 5, Prisma 7, PostgreSQL, Argon2id, Tesseract OCR | `3001` |
 | **Web** | `apps/web` | Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide | `3000` |
-| **Desktop** | `apps/desktop` | Electron 35, NSIS installer, embedded PostgreSQL, Setup Wizard, LM Studio CLI | `13000` / `13001` / `55432` (loopback) |
+| **Desktop** | `apps/desktop` | Electron 42, NSIS installer, embedded PostgreSQL, Setup Wizard, LM Studio CLI | `13000` / `13001` / `55432` (loopback) |
 | **Mobile** | `apps/mobile` | Expo SDK 52, React Native 0.76, Expo Router 4, SecureStore, Camera | Metro (`8081`) |
 
 > **Redis is not required.** `ioredis` remains a dependency of the API package, but no module imports or connects to it. Rate limiting is an in-process token bucket; the notification outbox is PostgreSQL-backed. A `REDIS_URL` variable is accepted but unused.
@@ -189,7 +189,7 @@ tax-app/
 - **Runtimes & Tooling:** Node.js `>=20`, pnpm `>=11.18.0`, Turborepo `2.11`, TypeScript `5.8.2`
 - **Backend:** NestJS 12, Fastify 5, Prisma ORM 7 (`@prisma/adapter-pg`), PostgreSQL, Passport JWT, Argon2id, Zod 4
 - **Frontend:** Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide React
-- **Desktop (Windows x64):** Electron 35, `electron-builder` NSIS installer, embedded portable PostgreSQL, pure-Node Prisma-compatible migration runner, stdin-only Argon2id bootstrap seeder, bundled portable Tesseract OCR (EN/FR/DE), opt-in LM Studio (`lms`) local AI orchestrator
+- **Desktop (Windows x64):** Electron 42, `electron-builder` NSIS installer, embedded portable PostgreSQL, pure-Node Prisma-compatible migration runner, stdin-only Argon2id bootstrap seeder, bundled portable Tesseract OCR (EN/FR/DE), opt-in LM Studio (`lms`) local AI orchestrator
 - **Mobile:** Expo SDK 52, React Native 0.76, React 18.3, Expo Router 4, SecureStore, Camera, Document Picker
 - **Document Processing:** Native zero-dependency PDF text reader (`node:zlib`), page-image extractor, Tesseract CLI adapter (`fra` by default), optional vision model endpoint
 - **Notifications:** PostgreSQL transactional outbox, SMTP transport with JSONL sink fallback, Expo Push API
@@ -329,7 +329,7 @@ Pre-built Windows x64 binaries (NSIS installer **`Lux-Tax-Setup-<version>.exe`**
 
 You can also build the self-contained Windows x64 installer and portable ZIP locally (`apps/desktop/release/`):
 
-- **Zero external prerequisites required:** Bundles the Electron 35 desktop shell, standalone NestJS API, standalone Next.js 16 web server, trimmed portable PostgreSQL (13 core DLLs, private loopback port `55432`), and optional offline **Tesseract OCR (EN / FR / DE)**.
+- **Zero external prerequisites required:** Bundles the Electron 42 desktop shell, standalone NestJS API, standalone Next.js 16 web server, trimmed portable PostgreSQL (13 core DLLs, private loopback port `55432`), and optional offline **Tesseract OCR (EN / FR / DE)**.
 - **Optional LM Studio Local AI tickbox:** Available in both the NSIS installer component page and the Setup Wizard — automatically installs LM Studio (`winget` or official silent installer), starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected GGUF model (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers the model(s) in `custom_ai_models`, wires `custom_ai_routes`, and allowlists `LOCAL_MODEL_ALLOWED_ORIGINS`.
 - **Branded First-Run Setup Wizard & Auto-Seeding:** Launches automatically after installation and prompts for:
   1. **Account Type:** *Taxpayer (Personal / Single)*, *Joint Household (2 Spouses)*, *Platform Admin + Taxpayer*, or *Admin + Separate Taxpayer*.
