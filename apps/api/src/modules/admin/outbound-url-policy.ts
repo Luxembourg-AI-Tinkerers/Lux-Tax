@@ -29,12 +29,113 @@ export interface EndpointPolicyOptions {
    * Defaults to `LOCAL_MODEL_ALLOWED_ORIGINS` (comma-separated).
    */
   readonly allowedLocalOrigins?: readonly string[];
+  /**
+   * Explicit allowlist of custom public HTTPS model provider origins
+   * (e.g. `https://llm.corp.example`). Private, loopback, and metadata entries
+   * are rejected so this can never open internal targets.
+   * Defaults to `MODEL_ALLOWED_ORIGINS` (comma-separated).
+   */
+  readonly allowedModelOrigins?: readonly string[];
   /** DNS resolver, injectable for tests. Defaults to `dns.promises.lookup`. */
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
 }
 
 /** Env var listing exact loopback origins permitted for local model servers in production. */
 export const LOCAL_MODEL_ALLOWED_ORIGINS_ENV = 'LOCAL_MODEL_ALLOWED_ORIGINS';
+
+/** Env var listing extra public HTTPS origins permitted for custom model probes. */
+export const MODEL_ALLOWED_ORIGINS_ENV = 'MODEL_ALLOWED_ORIGINS';
+
+/** Built-in trusted public HTTPS AI model provider origins permitted for connection probes. */
+export const DEFAULT_ALLOWED_MODEL_ORIGINS: readonly string[] = [
+  'https://api.mistral.ai',
+  'https://api.openai.com',
+  'https://api.anthropic.com',
+  'https://api.groq.com',
+  'https://generativelanguage.googleapis.com',
+  'https://openrouter.ai',
+];
+
+/** Default local model server origins permitted outside production (LM Studio & Ollama). */
+export const DEV_DEFAULT_LOCAL_ORIGINS: readonly string[] = [
+  'http://127.0.0.1:1234',
+  'http://localhost:1234',
+  'http://127.0.0.1:11434',
+  'http://localhost:11434',
+];
+
+interface ProbePathSpec {
+  readonly probePath: string;
+  readonly chatPath: string | null;
+}
+
+/** Canonical health-probe paths mapped from normalized base paths (prevents partial SSRF). */
+const KNOWN_PROBE_PATHS: ReadonlyMap<string, ProbePathSpec> = new Map([
+  ['', { probePath: '/v1/models', chatPath: '/v1/chat/completions' }],
+  ['/v1', { probePath: '/v1/models', chatPath: '/v1/chat/completions' }],
+  ['/v1/models', { probePath: '/v1/models', chatPath: '/v1/chat/completions' }],
+  ['/v1/chat/completions', { probePath: '/v1/models', chatPath: '/v1/chat/completions' }],
+  ['/v1/messages', { probePath: '/v1/models', chatPath: null }],
+  ['/openai/v1', { probePath: '/openai/v1/models', chatPath: '/openai/v1/chat/completions' }],
+  ['/openai/v1/models', { probePath: '/openai/v1/models', chatPath: '/openai/v1/chat/completions' }],
+  ['/openai/v1/chat/completions', { probePath: '/openai/v1/models', chatPath: '/openai/v1/chat/completions' }],
+  ['/api/v1', { probePath: '/api/v1/models', chatPath: '/api/v1/chat/completions' }],
+  ['/api/v1/models', { probePath: '/api/v1/models', chatPath: '/api/v1/chat/completions' }],
+  ['/api/v1/chat/completions', { probePath: '/api/v1/models', chatPath: '/api/v1/chat/completions' }],
+  ['/v1beta/openai', { probePath: '/v1beta/openai/models', chatPath: '/v1beta/openai/chat/completions' }],
+  ['/v1beta/openai/models', { probePath: '/v1beta/openai/models', chatPath: '/v1beta/openai/chat/completions' }],
+  ['/v1beta/openai/chat/completions', { probePath: '/v1beta/openai/models', chatPath: '/v1beta/openai/chat/completions' }],
+  ['/v1beta', { probePath: '/v1beta/models', chatPath: null }],
+  ['/v1beta/models', { probePath: '/v1beta/models', chatPath: null }],
+  ['/models', { probePath: '/models', chatPath: '/chat/completions' }],
+  ['/chat/completions', { probePath: '/models', chatPath: '/chat/completions' }],
+]);
+
+export type ProbeTargetDecision =
+  | {
+      readonly allowed: true;
+      readonly probeUrl: string;
+      readonly chatUrl: string | null;
+      readonly isAnthropic: boolean;
+    }
+  | { readonly allowed: false; readonly reason: string };
+
+/** Linear-time trailing slash trimmer (immune to polynomial regex backtracking). */
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+/** Exact hostname or subdomain-boundary match (prevents URL substring spoofing). */
+export function matchesDomain(hostname: string, domain: string): boolean {
+  const normalized = normalizeHost(hostname);
+  const target = domain.toLowerCase();
+  return normalized === target || normalized.endsWith(`.${target}`);
+}
+
+export function parseAllowedModelOrigins(
+  raw: string | readonly string[] | undefined = process.env[MODEL_ALLOWED_ORIGINS_ENV],
+): Map<string, string> {
+  const entries = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+
+  const allowed = new Map<string, string>();
+  for (const entry of entries) {
+    const trimmed = String(entry).trim();
+    if (!trimmed) continue;
+    const check = evaluateEndpointUrl(trimmed, { production: true, allowedLocalOrigins: [] });
+    if (!check.allowed || check.url.protocol !== 'https:') continue;
+    const canonical = check.url.origin.toLowerCase();
+    allowed.set(canonical, canonical);
+  }
+  return allowed;
+}
 
 export function parseAllowedLocalOrigins(
   raw: string | readonly string[] | undefined = process.env[LOCAL_MODEL_ALLOWED_ORIGINS_ENV],
@@ -308,4 +409,73 @@ export async function assertEndpointUrlAllowed(
   }
 
   return decision;
+}
+
+function buildAllowedProbeOrigins(options: EndpointPolicyOptions): Map<string, string> {
+  const production = options.production ?? isProductionEnv();
+  const allowed = new Map<string, string>();
+
+  for (const origin of DEFAULT_ALLOWED_MODEL_ORIGINS) {
+    allowed.set(origin, origin);
+  }
+  if (!production) {
+    for (const origin of DEV_DEFAULT_LOCAL_ORIGINS) {
+      allowed.set(origin, origin);
+    }
+  }
+  for (const origin of parseAllowedLocalOrigins(
+    options.allowedLocalOrigins ?? process.env[LOCAL_MODEL_ALLOWED_ORIGINS_ENV],
+  )) {
+    allowed.set(origin, origin);
+  }
+  for (const [key, origin] of parseAllowedModelOrigins(
+    options.allowedModelOrigins ?? process.env[MODEL_ALLOWED_ORIGINS_ENV],
+  )) {
+    allowed.set(key, origin);
+  }
+
+  return allowed;
+}
+
+/**
+ * Validates an admin model endpoint against both the IP/DNS SSRF policy and
+ * the strict origin + probe-path allowlists, returning canonical probe URLs
+ * constructed exclusively from allowlisted constants/env entries.
+ */
+export async function resolveAllowedProbeTargets(
+  rawUrl: string,
+  options: EndpointPolicyOptions = {},
+): Promise<ProbeTargetDecision> {
+  const syncDecision = evaluateEndpointUrl(rawUrl, options);
+  if (!syncDecision.allowed) return syncDecision;
+
+  const allowedOrigins = buildAllowedProbeOrigins(options);
+  const safeOrigin = allowedOrigins.get(syncDecision.url.origin.toLowerCase());
+  if (!safeOrigin) {
+    return {
+      allowed: false,
+      reason: `origin "${syncDecision.url.origin}" is not in the permitted model provider allowlist; configure ${MODEL_ALLOWED_ORIGINS_ENV} (or ${LOCAL_MODEL_ALLOWED_ORIGINS_ENV} for local servers) to allow custom endpoints`,
+    };
+  }
+
+  const normalizedPath = stripTrailingSlashes(syncDecision.url.pathname).toLowerCase();
+  const pathSpec = KNOWN_PROBE_PATHS.get(normalizedPath);
+  if (!pathSpec) {
+    return {
+      allowed: false,
+      reason: `unsupported probe path "${syncDecision.url.pathname}" — use a standard model API base path such as /v1, /api/v1, or /openai/v1`,
+    };
+  }
+
+  const probeUrl = `${safeOrigin}${pathSpec.probePath}`;
+  const dnsDecision = await assertEndpointUrlAllowed(probeUrl, options);
+  if (!dnsDecision.allowed) return dnsDecision;
+
+  const safeHostname = new URL(safeOrigin).hostname;
+  return {
+    allowed: true,
+    probeUrl,
+    chatUrl: pathSpec.chatPath ? `${safeOrigin}${pathSpec.chatPath}` : null,
+    isAnthropic: matchesDomain(safeHostname, 'anthropic.com'),
+  };
 }

@@ -103,7 +103,10 @@ describe('TaxCalculatorView — mounts and renders engine output', () => {
 
     const joined = view.text.join('');
     assert.match(joined, /Deterministic Tax Engine \(Tax Year 2025\)/);
-    assert.match(joined, new RegExp(dto.rulePackageVersion.replace(/\./g, '\\.')));
+    assert.ok(
+      joined.includes(dto.rulePackageVersion),
+      `expected ${dto.rulePackageVersion} in:\n${joined}`,
+    );
 
     // The taxable income is rendered with two decimals; assert the exact formatted figure.
     const formatted = dto.taxableIncome.toLocaleString('en-US', { minimumFractionDigits: 2 });

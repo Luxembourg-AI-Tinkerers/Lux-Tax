@@ -5,6 +5,9 @@ import {
   evaluateEndpointUrl,
   isForbiddenIp,
   isLoopbackHost,
+  matchesDomain,
+  resolveAllowedProbeTargets,
+  stripTrailingSlashes,
 } from '../src/modules/admin/outbound-url-policy';
 
 /**
@@ -232,5 +235,94 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
       allowedLocalOrigins: ['http://10.0.0.5:1234'],
     });
     assert.strictEqual(rfc1918.allowed, false);
+  });
+
+  test('matchesDomain checks exact hostname or subdomain boundary and rejects substring spoofing', () => {
+    assert.strictEqual(matchesDomain('anthropic.com', 'anthropic.com'), true);
+    assert.strictEqual(matchesDomain('api.anthropic.com', 'anthropic.com'), true);
+    assert.strictEqual(matchesDomain('API.OPENAI.COM', 'openai.com'), true);
+    assert.strictEqual(matchesDomain('evil-anthropic.com', 'anthropic.com'), false);
+    assert.strictEqual(matchesDomain('anthropic.com.evil.example', 'anthropic.com'), false);
+    assert.strictEqual(matchesDomain('evil.example', 'anthropic.com'), false);
+  });
+
+  test('stripTrailingSlashes removes trailing slashes in linear time without regex backtracking', () => {
+    assert.strictEqual(stripTrailingSlashes('https://api.mistral.ai/v1///'), 'https://api.mistral.ai/v1');
+    assert.strictEqual(stripTrailingSlashes('/v1'), '/v1');
+    assert.strictEqual(stripTrailingSlashes('///'), '');
+    assert.strictEqual(stripTrailingSlashes(''), '');
+    const hostile = `${'/'.repeat(50_000)}x`;
+    assert.strictEqual(stripTrailingSlashes(hostile), hostile);
+  });
+
+  test('resolveAllowedProbeTargets maps allowlisted providers to canonical probe URLs and blocks arbitrary hosts/paths', async () => {
+    const mistral = await resolveAllowedProbeTargets('https://api.mistral.ai/v1///', {
+      production: true,
+      resolveHost: resolveTo('104.18.1.1'),
+    });
+    assert.strictEqual(mistral.allowed, true);
+    if (mistral.allowed) {
+      assert.strictEqual(mistral.probeUrl, 'https://api.mistral.ai/v1/models');
+      assert.strictEqual(mistral.chatUrl, 'https://api.mistral.ai/v1/chat/completions');
+      assert.strictEqual(mistral.isAnthropic, false);
+    }
+
+    const anthropic = await resolveAllowedProbeTargets('https://api.anthropic.com/v1', {
+      production: true,
+      resolveHost: resolveTo('104.18.2.2'),
+    });
+    assert.strictEqual(anthropic.allowed, true);
+    if (anthropic.allowed) {
+      assert.strictEqual(anthropic.probeUrl, 'https://api.anthropic.com/v1/models');
+      assert.strictEqual(anthropic.isAnthropic, true);
+    }
+
+    const groq = await resolveAllowedProbeTargets('https://api.groq.com/openai/v1/chat/completions', {
+      production: true,
+      resolveHost: resolveTo('104.18.3.3'),
+    });
+    assert.strictEqual(groq.allowed, true);
+    if (groq.allowed) {
+      assert.strictEqual(groq.probeUrl, 'https://api.groq.com/openai/v1/models');
+      assert.strictEqual(groq.chatUrl, 'https://api.groq.com/openai/v1/chat/completions');
+    }
+
+    // Arbitrary public host not in provider allowlist or MODEL_ALLOWED_ORIGINS is refused.
+    const arbitrary = await resolveAllowedProbeTargets('https://evil.example/v1', {
+      production: true,
+      resolveHost: resolveTo('93.184.216.34'),
+    });
+    assert.strictEqual(arbitrary.allowed, false);
+    if (!arbitrary.allowed) assert.match(arbitrary.reason, /MODEL_ALLOWED_ORIGINS/);
+
+    // Operator-configured MODEL_ALLOWED_ORIGINS allows custom HTTPS gateway.
+    const customAllowed = await resolveAllowedProbeTargets('https://llm.corp.example/api/v1', {
+      production: true,
+      allowedModelOrigins: ['https://llm.corp.example'],
+      resolveHost: resolveTo('93.184.216.34'),
+    });
+    assert.strictEqual(customAllowed.allowed, true);
+    if (customAllowed.allowed) {
+      assert.strictEqual(customAllowed.probeUrl, 'https://llm.corp.example/api/v1/models');
+      assert.strictEqual(customAllowed.chatUrl, 'https://llm.corp.example/api/v1/chat/completions');
+    }
+
+    // Non-probe paths on an allowlisted host are refused (prevents partial SSRF).
+    const badPath = await resolveAllowedProbeTargets('https://api.openai.com/v1/organization/admin_api_keys', {
+      production: true,
+      resolveHost: resolveTo('104.18.4.4'),
+    });
+    assert.strictEqual(badPath.allowed, false);
+    if (!badPath.allowed) assert.match(badPath.reason, /probe path/i);
+
+    // Explicitly allowlisted desktop LM Studio loopback works in production.
+    const desktopLms = await resolveAllowedProbeTargets('http://127.0.0.1:1234/v1', {
+      production: true,
+      allowedLocalOrigins: ['http://127.0.0.1:1234'],
+    });
+    assert.strictEqual(desktopLms.allowed, true);
+    if (desktopLms.allowed) {
+      assert.strictEqual(desktopLms.probeUrl, 'http://127.0.0.1:1234/v1/models');
+    }
   });
 });

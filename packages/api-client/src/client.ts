@@ -66,6 +66,14 @@ export interface ApiClientConfig {
   readonly onUnauthorized?: () => void;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export class LuxTaxApiClient {
   private readonly baseUrl: string;
   private readonly getAccessToken?: () => string | null | Promise<string | null>;
@@ -73,7 +81,7 @@ export class LuxTaxApiClient {
   private readonly onUnauthorized?: () => void;
 
   constructor(config: ApiClientConfig) {
-    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.baseUrl = stripTrailingSlashes(config.baseUrl);
     this.getAccessToken = config.getAccessToken;
     this.refreshAccessToken = config.refreshAccessToken;
     this.onUnauthorized = config.onUnauthorized;

@@ -37,7 +37,12 @@ export function isRateLimitEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 const CREDENTIAL_PATHS = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh'];
 
 export function isCredentialPath(url: string): boolean {
-  const path = url.split('?')[0].replace(/\/+$/, '');
+  const rawPath = url.split('?')[0];
+  let end = rawPath.length;
+  while (end > 0 && rawPath.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  const path = end === rawPath.length ? rawPath : rawPath.slice(0, end);
   return CREDENTIAL_PATHS.some((candidate) => path === candidate);
 }
 

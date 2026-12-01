@@ -25,7 +25,7 @@ import {
   encryptModelApiKey,
   isEncryptedModelKey,
 } from './model-key-cipher';
-import { assertEndpointUrlAllowed } from './outbound-url-policy';
+import { resolveAllowedProbeTargets } from './outbound-url-policy';
 import {
   routeAssignmentViolations,
   routeDataClassViolation,
@@ -683,6 +683,23 @@ export class AdminService implements OnModuleInit {
       );
       if (rows && rows.length > 0) {
         storedModel = rows[0];
+        if (endpointUrl && storedModel.endpoint_url) {
+          let requestedOrigin: string | null = null;
+          let storedOrigin: string | null = null;
+          try {
+            requestedOrigin = new URL(endpointUrl).origin.toLowerCase();
+            storedOrigin = new URL(storedModel.endpoint_url).origin.toLowerCase();
+          } catch {
+            // Fall through to URL policy validation below.
+          }
+          if (requestedOrigin && storedOrigin && requestedOrigin !== storedOrigin && !apiKey && storedModel.api_key) {
+            return this.probeFailure(
+              400,
+              'Cannot override endpoint URL to a different origin when probing a stored model credential.',
+              modelIdentifier || storedModel.model_identifier,
+            );
+          }
+        }
         endpointUrl = endpointUrl || storedModel.endpoint_url;
         modelIdentifier = modelIdentifier || storedModel.model_identifier;
         // The stored key is a v1: envelope; decrypt it only here, where it is
@@ -722,33 +739,18 @@ export class AdminService implements OnModuleInit {
     }
 
     const startTime = Date.now();
-    let probeUrl = endpointUrl;
-    const isAnthropic = endpointUrl.includes('anthropic.com');
-    const isOpenAiCompatible =
-      endpointUrl.includes('openai.com') ||
-      endpointUrl.includes('groq.com') ||
-      endpointUrl.includes('mistral.ai') ||
-      endpointUrl.includes('localhost') ||
-      endpointUrl.includes('127.0.0.1') ||
-      endpointUrl.includes('/v1');
 
-    if (isOpenAiCompatible) {
-      if (/\/chat\/completions\/?$/i.test(probeUrl)) {
-        probeUrl = probeUrl.replace(/\/chat\/completions\/?$/i, '/models');
-      } else if (!probeUrl.includes('/models')) {
-        probeUrl = `${probeUrl.replace(/\/+$/, '')}/models`;
-      }
-    }
-
-    // SSRF gate: every admin-controlled fetch passes the outbound URL policy first.
-    const probePolicy = await assertEndpointUrlAllowed(probeUrl);
-    if (!probePolicy.allowed) {
+    // SSRF gate: validate DNS/IP policy and reconstruct canonical probe URLs
+    // exclusively from allowlisted origins and known model-probe paths.
+    const probeTarget = await resolveAllowedProbeTargets(endpointUrl);
+    if (!probeTarget.allowed) {
       return this.probeFailure(
         400,
-        `Endpoint blocked by the outbound URL policy: ${probePolicy.reason}.`,
+        `Endpoint blocked by the outbound URL policy: ${probeTarget.reason}.`,
         modelIdentifier,
       );
     }
+    const { probeUrl, chatUrl, isAnthropic } = probeTarget;
 
     try {
       const headers: Record<string, string> = {
@@ -797,18 +799,9 @@ export class AdminService implements OnModuleInit {
         }
       } else if (response.status === 401 || response.status === 403) {
         message = `Endpoint reached, but authorization failed (${response.status} ${response.statusText}). Check API key.`;
-      } else if (response.status === 404 && probeUrl.endsWith('/models')) {
-        const postUrl = probeUrl.replace(/\/models$/, '/chat/completions');
-        const postPolicy = await assertEndpointUrlAllowed(postUrl);
-        if (!postPolicy.allowed) {
-          return this.probeFailure(
-            400,
-            `Endpoint blocked by the outbound URL policy: ${postPolicy.reason}.`,
-            modelIdentifier,
-          );
-        }
+      } else if (response.status === 404 && chatUrl) {
         try {
-          const pingResponse = await fetch(postUrl, {
+          const pingResponse = await fetch(chatUrl, {
             method: 'POST',
             headers: { ...headers, 'Content-Type': 'application/json' },
             body: JSON.stringify({

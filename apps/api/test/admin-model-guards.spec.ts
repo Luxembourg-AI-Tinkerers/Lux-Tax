@@ -237,4 +237,45 @@ describe('Admin service guards (M1/M2/M3 wiring)', () => {
     assert.match(result.message, /MODEL_KEY_ENCRYPTION_KEY/);
     assert.strictEqual(prisma.fetchCalls, 0);
   });
+
+  test('M1: the probe refuses an unallowlisted public host (including substring-spoofed anthropic URL) before fetch', async () => {
+    const prisma = new FakePrisma();
+    const service = new AdminService(prisma as any);
+    globalThis.fetch = (async () => {
+      prisma.fetchCalls += 1;
+      throw new Error('fetch must not run for an unallowlisted endpoint');
+    }) as any;
+
+    const result = await service.testModelConnection({
+      endpointUrl: 'https://evil.example/anthropic.com/v1',
+    } as any);
+
+    assert.strictEqual(result.success, false);
+    assert.strictEqual(result.statusCode, 400);
+    assert.strictEqual(prisma.fetchCalls, 0);
+  });
+
+  test('M1/M2: probing a stored model refuses a mismatched endpointUrl override so stored keys cannot exfiltrate', async () => {
+    process.env[MODEL_KEY_ENCRYPTION_ENV] = KEY;
+    const storedEnvelope = encryptModelApiKey('sk-stored-secret', KEY);
+    const prisma = new FakePrisma(
+      [],
+      [{ ...publicModelRow, endpoint_url: 'https://api.mistral.ai/v1', api_key: storedEnvelope }],
+    );
+    const service = new AdminService(prisma as any);
+    globalThis.fetch = (async () => {
+      prisma.fetchCalls += 1;
+      throw new Error('fetch must not run when endpointUrl overrides stored model origin');
+    }) as any;
+
+    const result = await service.testModelConnection({
+      modelId: 'mdl-public-model',
+      endpointUrl: 'https://api.openai.com/v1',
+    } as any);
+
+    assert.strictEqual(result.success, false);
+    assert.strictEqual(result.statusCode, 400);
+    assert.match(result.message, /different origin/i);
+    assert.strictEqual(prisma.fetchCalls, 0);
+  });
 });
