@@ -208,6 +208,17 @@ function trimPostgresIntoCache(sourceRoot) {
     copyFileIfExists(path.join(binSrc, dll), path.join(binDst, dll));
   }
 
+  // Bundle MSVC runtime DLLs alongside postgres.exe / initdb.exe so clean
+  // Windows PCs without Visual C++ 2015-2022 Redistributable can initialize
+  // embedded PostgreSQL with zero external prerequisites.
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const system32 = path.join(systemRoot, 'System32');
+  for (const vcDll of ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']) {
+    if (!fs.existsSync(path.join(binDst, vcDll))) {
+      copyFileIfExists(path.join(system32, vcDll), path.join(binDst, vcDll));
+    }
+  }
+
   // Copy only core server extension libraries (plpgsql, utf8 encodings, snowball)
   for (const file of fs.readdirSync(libSrc)) {
     if (isCorePostgresLibDll(file)) {
@@ -242,7 +253,16 @@ function trimPostgresIntoCache(sourceRoot) {
 }
 
 async function ensurePortablePostgres() {
-  if (REQUIRED_PG_EXES.every((exe) => fs.existsSync(path.join(pgCacheDir, 'bin', exe)))) {
+  const vcRuntimeDlls = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll'];
+  const pgBinCache = path.join(pgCacheDir, 'bin');
+  if (REQUIRED_PG_EXES.every((exe) => fs.existsSync(path.join(pgBinCache, exe)))) {
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    const system32 = path.join(systemRoot, 'System32');
+    for (const vcDll of vcRuntimeDlls) {
+      if (!fs.existsSync(path.join(pgBinCache, vcDll))) {
+        copyFileIfExists(path.join(system32, vcDll), path.join(pgBinCache, vcDll));
+      }
+    }
     console.log('Portable PostgreSQL cache already populated.');
     return;
   }

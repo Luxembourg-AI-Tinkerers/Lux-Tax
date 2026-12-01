@@ -6,12 +6,14 @@ import type { SetupAccountPreset } from '@luxtax/validation';
 export interface InstallChoices {
   readonly installTesseract: boolean;
   readonly enableLmStudio: boolean;
+  readonly installerRunId?: string;
 }
 
 export interface DesktopSetupState {
   readonly completed: boolean;
   readonly completedAt: string;
   readonly appVersion: string;
+  readonly handledInstallerRunId?: string;
   readonly preset: SetupAccountPreset;
   readonly ports: {
     readonly pg: number;
@@ -223,14 +225,37 @@ export function readDesktopEnvFile(filePath: string): Record<string, string> | n
   return parseEnvFile(fs.readFileSync(filePath, 'utf8'));
 }
 
-export function readInstallChoices(filePath: string): InstallChoices {
-  const defaults: InstallChoices = { installTesseract: true, enableLmStudio: false };
-  if (!fs.existsSync(filePath)) return defaults;
+export function readInstallChoices(
+  filePath: string,
+  fallbackFilePath?: string,
+): InstallChoices {
+  const defaults: InstallChoices = { installTesseract: true, enableLmStudio: true };
+  const hasPrimary = fs.existsSync(filePath);
+  const hasFallback = Boolean(fallbackFilePath && fs.existsSync(fallbackFilePath));
+  let targetPath: string | null = null;
+  if (hasPrimary && hasFallback && fallbackFilePath) {
+    try {
+      const primaryMtime = fs.statSync(filePath).mtimeMs;
+      const fallbackMtime = fs.statSync(fallbackFilePath).mtimeMs;
+      targetPath = fallbackMtime > primaryMtime ? fallbackFilePath : filePath;
+    } catch {
+      targetPath = filePath;
+    }
+  } else if (hasPrimary) {
+    targetPath = filePath;
+  } else if (hasFallback && fallbackFilePath) {
+    targetPath = fallbackFilePath;
+  }
+  if (!targetPath) return defaults;
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<InstallChoices>;
+    const raw = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as Partial<InstallChoices>;
     return {
       installTesseract: typeof raw.installTesseract === 'boolean' ? raw.installTesseract : true,
-      enableLmStudio: typeof raw.enableLmStudio === 'boolean' ? raw.enableLmStudio : false,
+      enableLmStudio: typeof raw.enableLmStudio === 'boolean' ? raw.enableLmStudio : true,
+      installerRunId:
+        typeof raw.installerRunId === 'string' && raw.installerRunId.trim()
+          ? raw.installerRunId.trim()
+          : undefined,
     };
   } catch {
     return defaults;

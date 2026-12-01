@@ -104,19 +104,51 @@ describe('desktop config-store', () => {
     assert.equal(lanEnv.VISION_MODEL_TIMEOUT_MS, '90000');
   });
 
-  test('reads install-choices.json and setup-state.json gracefully when missing or valid', () => {
+  test('reads install-choices.json (with fallback path and installerRunId) and setup-state.json gracefully', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luxtax-cfg-'));
     try {
       assert.deepEqual(readInstallChoices(path.join(dir, 'missing.json')), {
         installTesseract: true,
-        enableLmStudio: false,
+        enableLmStudio: true,
+      });
+
+      // Fallback bundled choices (per-machine All Users installs)
+      const fallbackChoicesPath = path.join(dir, 'bundled-choices.json');
+      fs.writeFileSync(
+        fallbackChoicesPath,
+        JSON.stringify({ installTesseract: true, enableLmStudio: true, installerRunId: '0.2.7' }),
+      );
+      assert.deepEqual(readInstallChoices(path.join(dir, 'missing.json'), fallbackChoicesPath), {
+        installTesseract: true,
+        enableLmStudio: true,
+        installerRunId: '0.2.7',
       });
 
       const choicesPath = path.join(dir, 'install-choices.json');
-      fs.writeFileSync(choicesPath, JSON.stringify({ installTesseract: true, enableLmStudio: true }));
-      assert.deepEqual(readInstallChoices(choicesPath), {
+      fs.writeFileSync(
+        choicesPath,
+        JSON.stringify({ installTesseract: false, enableLmStudio: false, installerRunId: '0.2.7' }),
+      );
+      assert.deepEqual(readInstallChoices(choicesPath, fallbackChoicesPath), {
+        installTesseract: false,
+        enableLmStudio: false,
+        installerRunId: '0.2.7',
+      });
+
+      // When a stale per-user file exists from an older version and a newer per-machine
+      // bundled install-choices.json is written on upgrade, prefer the newer bundled file.
+      const olderTime = new Date(Date.now() - 60_000);
+      const newerTime = new Date(Date.now() + 10_000);
+      fs.writeFileSync(
+        choicesPath,
+        JSON.stringify({ installTesseract: true, enableLmStudio: false }),
+      );
+      fs.utimesSync(choicesPath, olderTime, olderTime);
+      fs.utimesSync(fallbackChoicesPath, newerTime, newerTime);
+      assert.deepEqual(readInstallChoices(choicesPath, fallbackChoicesPath), {
         installTesseract: true,
         enableLmStudio: true,
+        installerRunId: '0.2.7',
       });
 
       const statePath = path.join(dir, 'setup-state.json');

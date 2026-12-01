@@ -25,7 +25,10 @@ export function registerWizardIpcHandlers(params: {
   let provisioningInFlight = false;
 
   ipcMain.handle('wizard:get-context', async () => {
-    const installChoices = readInstallChoices(params.paths.installChoicesPath);
+    const installChoices = readInstallChoices(
+      params.paths.installChoicesPath,
+      params.paths.bundledInstallChoicesPath,
+    );
     const lmStudioStatus = await detectLmStudioStatus(1234);
     const tesseractBundled = isTesseractBundled(params.paths);
     return {

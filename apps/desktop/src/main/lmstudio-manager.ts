@@ -177,10 +177,14 @@ export function parseLmsModelsJson(rawStdout: string): readonly LmStudioLocalMod
 export function findLmsBinary(env: NodeJS.ProcessEnv = process.env): string | null {
   const userProfile = env.USERPROFILE || os.homedir();
   const localAppData = env.LOCALAPPDATA || path.join(userProfile, 'AppData', 'Local');
+  const programFiles = env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
 
   const candidates = [
     path.join(userProfile, '.lmstudio', 'bin', 'lms.exe'),
     path.join(localAppData, 'Programs', 'LM Studio', 'resources', 'app', '.webpack', 'lms.exe'),
+    path.join(programFiles, 'LM Studio', 'resources', 'app', '.webpack', 'lms.exe'),
+    path.join(programFilesX86, 'LM Studio', 'resources', 'app', '.webpack', 'lms.exe'),
     path.join(userProfile, '.lmstudio', 'bin', 'lms'),
   ];
 
@@ -376,20 +380,22 @@ export async function installLmStudio(onProgress: LmStudioProgressCallback): Pro
       const lmsAfterWinget = findLmsBinary();
       if (lmsAfterWinget) {
         await runExec(lmsAfterWinget, ['bootstrap', '-y'], 20_000).catch(() => {});
-        return lmsAfterWinget;
+        return findLmsBinary() ?? lmsAfterWinget;
       }
     }
   }
 
-  // Fallback: direct official LM Studio Windows x64 installer
-  onProgress('Downloading official LM Studio Windows installer...', 10);
+  // Fallback: direct official LM Studio Windows x64 installer (Nullsoft NSIS -> /S)
+  onProgress('Downloading official LM Studio Windows installer (~650 MB)...', 10);
   const tempInstaller = path.join(os.tmpdir(), 'luxtax-lm-studio-setup.exe');
   try {
     await downloadFile('https://lmstudio.ai/download/latest/win32/x64', tempInstaller, onProgress);
     onProgress('Running silent LM Studio installation...', 85);
-    const silentRes = await runExec(tempInstaller, ['-s'], 10 * 60_000);
+    const silentRes = await runExec(tempInstaller, ['/S'], 10 * 60_000);
     if (silentRes.code !== 0) {
-      throw new Error(`LM Studio silent installer exited with code ${silentRes.code}: ${silentRes.stderr}`);
+      throw new Error(
+        `LM Studio silent installer exited with code ${silentRes.code}: ${stripAnsi(silentRes.stderr || silentRes.stdout).trim()}`,
+      );
     }
   } finally {
     try {
@@ -406,7 +412,7 @@ export async function installLmStudio(onProgress: LmStudioProgressCallback): Pro
     );
   }
   await runExec(resolved, ['bootstrap', '-y'], 20_000).catch(() => {});
-  return resolved;
+  return findLmsBinary() ?? resolved;
 }
 
 export async function ensureDaemonAndServer(

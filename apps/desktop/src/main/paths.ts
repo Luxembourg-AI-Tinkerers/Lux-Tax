@@ -23,6 +23,7 @@ export interface DesktopPaths {
   readonly desktopEnvPath: string;
   readonly setupStatePath: string;
   readonly installChoicesPath: string;
+  readonly bundledInstallChoicesPath: string;
 }
 
 export interface ResolveDesktopPathsOptions {
@@ -79,6 +80,7 @@ export function resolveDesktopPaths(options: ResolveDesktopPathsOptions): Deskto
     desktopEnvPath: path.join(configDir, 'desktop.env'),
     setupStatePath: path.join(configDir, 'setup-state.json'),
     installChoicesPath: path.join(configDir, 'install-choices.json'),
+    bundledInstallChoicesPath: path.join(resourcesDir, 'install-choices.json'),
   };
 }
 

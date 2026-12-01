@@ -10,6 +10,7 @@ import {
   buildPostgresUrl,
   generateSecretHex,
   readDesktopEnvFile,
+  readInstallChoices,
   readSetupState,
   writeDesktopEnvFile,
   writeSetupState,
@@ -445,10 +446,15 @@ export async function runInitialProvisioning(
 
   writeDesktopEnvFile(paths.desktopEnvPath, envMap);
 
+  const installChoices = readInstallChoices(
+    paths.installChoicesPath,
+    paths.bundledInstallChoicesPath,
+  );
   const setupState: DesktopSetupState = {
     completed: true,
     completedAt: new Date().toISOString(),
     appVersion,
+    handledInstallerRunId: installChoices.installerRunId ?? appVersion,
     preset: submission.preset,
     ports: {
       pg: ports.pgPort,

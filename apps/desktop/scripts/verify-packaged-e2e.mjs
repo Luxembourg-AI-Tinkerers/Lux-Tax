@@ -42,6 +42,7 @@ async function main() {
   assertExists(path.join(resourcesDir, 'web', 'apps', 'web', 'server.js'), 'Web server.js');
   assertExists(path.join(resourcesDir, 'web', 'node_modules', 'next', 'package.json'), 'Web bundled next');
   assertExists(path.join(resourcesDir, 'postgres', 'bin', 'postgres.exe'), 'Portable postgres.exe');
+  assertExists(path.join(resourcesDir, 'postgres', 'bin', 'vcruntime140.dll'), 'Bundled vcruntime140.dll');
   assertExists(path.join(resourcesDir, 'tesseract', 'tesseract.exe'), 'Portable tesseract.exe');
   console.log('Verified all bundled node_modules (pg, @prisma/client, .prisma/client, argon2, next) & binaries exist inside isolated copy.');
 

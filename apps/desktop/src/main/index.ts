@@ -4,6 +4,7 @@ import { BrowserWindow, app, dialog, shell } from 'electron';
 import {
   buildDesktopEnv,
   readDesktopEnvFile,
+  readInstallChoices,
   readSetupState,
   writeDesktopEnvFile,
   writeSetupState,
@@ -415,8 +416,23 @@ if (!gotSingleInstanceLock) {
 
     const forceSetup = process.argv.includes('--setup') || process.argv.includes('--add-account');
     const existingSetup = readSetupState(desktopPaths.setupStatePath);
+    const installChoices = readInstallChoices(
+      desktopPaths.installChoicesPath,
+      desktopPaths.bundledInstallChoicesPath,
+    );
+    const pendingLmStudioFromInstaller =
+      Boolean(existingSetup) &&
+      installChoices.enableLmStudio &&
+      !existingSetup!.lmStudioEnabled &&
+      Boolean(installChoices.installerRunId) &&
+      installChoices.installerRunId !== existingSetup!.handledInstallerRunId;
 
-    if (forceSetup || !existingSetup || !isClusterInitialized(desktopPaths.pgDataDir)) {
+    if (
+      forceSetup ||
+      !existingSetup ||
+      !isClusterInitialized(desktopPaths.pgDataDir) ||
+      pendingLmStudioFromInstaller
+    ) {
       openSetupWizardWindow();
       return;
     }
