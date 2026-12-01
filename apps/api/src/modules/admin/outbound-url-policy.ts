@@ -22,8 +22,43 @@ import * as dns from 'node:dns';
 export interface EndpointPolicyOptions {
   /** `true` blocks every non-public destination. Defaults to `NODE_ENV === 'production'`. */
   readonly production?: boolean;
+  /**
+   * Explicit allowlist of local loopback origins (e.g. `http://127.0.0.1:1234`
+   * for LM Studio on a desktop installation). Non-loopback entries are ignored
+   * so this can never open cloud metadata or RFC1918 LAN targets.
+   * Defaults to `LOCAL_MODEL_ALLOWED_ORIGINS` (comma-separated).
+   */
+  readonly allowedLocalOrigins?: readonly string[];
   /** DNS resolver, injectable for tests. Defaults to `dns.promises.lookup`. */
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
+}
+
+/** Env var listing exact loopback origins permitted for local model servers in production. */
+export const LOCAL_MODEL_ALLOWED_ORIGINS_ENV = 'LOCAL_MODEL_ALLOWED_ORIGINS';
+
+export function parseAllowedLocalOrigins(
+  raw: string | readonly string[] | undefined = process.env[LOCAL_MODEL_ALLOWED_ORIGINS_ENV],
+): Set<string> {
+  const entries = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+
+  const allowed = new Set<string>();
+  for (const entry of entries) {
+    const trimmed = String(entry).trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      if (!isLoopbackHost(parsed.hostname)) continue;
+      allowed.add(parsed.origin.toLowerCase());
+    } catch {
+      // Malformed entries are ignored (fail closed).
+    }
+  }
+  return allowed;
 }
 
 export type UrlPolicyDecision =
@@ -209,15 +244,20 @@ export function evaluateEndpointUrl(
   }
 
   const loopback = isLoopbackHost(host);
-  const localDevelopmentLoopback = !production && loopback;
-  if (loopback && production) {
+  const allowedLocalOrigins = parseAllowedLocalOrigins(
+    options.allowedLocalOrigins ?? process.env[LOCAL_MODEL_ALLOWED_ORIGINS_ENV],
+  );
+  const explicitlyAllowedLoopback = loopback && allowedLocalOrigins.has(url.origin.toLowerCase());
+  const localLoopbackPermitted = (!production && loopback) || explicitlyAllowedLoopback;
+
+  if (loopback && production && !explicitlyAllowedLoopback) {
     return denied('localhost and loopback addresses are not reachable in production');
   }
-  if (url.protocol === 'http:' && !localDevelopmentLoopback) {
+  if (url.protocol === 'http:' && !localLoopbackPermitted) {
     return denied('plain http is only allowed for localhost outside production');
   }
 
-  if (isIpLiteral(host) && isForbiddenIp(host, !production)) {
+  if (isIpLiteral(host) && isForbiddenIp(host, !production || explicitlyAllowedLoopback)) {
     return denied(`address ${host} is in a blocked range`);
   }
 
@@ -232,7 +272,7 @@ async function defaultResolveHost(hostname: string): Promise<readonly string[]> 
 /**
  * Full policy check, run immediately before every outbound admin request:
  * evaluate the URL, resolve the host name, and reject names that point at a
- * private, loopback (unless development) or link-local address.
+ * private, loopback (unless development or explicitly allowlisted) or link-local address.
  */
 export async function assertEndpointUrlAllowed(
   rawUrl: string,
@@ -245,6 +285,12 @@ export async function assertEndpointUrlAllowed(
   const host = normalizeHost(decision.url.hostname);
   if (isIpLiteral(host)) return decision;
 
+  const allowedLocalOrigins = parseAllowedLocalOrigins(
+    options.allowedLocalOrigins ?? process.env[LOCAL_MODEL_ALLOWED_ORIGINS_ENV],
+  );
+  const explicitlyAllowedLoopback =
+    isLoopbackHost(host) && allowedLocalOrigins.has(decision.url.origin.toLowerCase());
+
   const resolveHost = options.resolveHost ?? defaultResolveHost;
   let addresses: readonly string[];
   try {
@@ -256,7 +302,7 @@ export async function assertEndpointUrlAllowed(
     return denied(`host "${host}" resolved to no address`);
   }
   for (const address of addresses) {
-    if (isForbiddenIp(address, !production)) {
+    if (isForbiddenIp(address, !production || explicitlyAllowedLoopback)) {
       return denied(`host "${host}" resolves to ${address}, which is in a blocked range`);
     }
   }

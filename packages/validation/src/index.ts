@@ -8,3 +8,4 @@ export * from './filing.schema';
 export * from './admin.schema';
 export * from './freelance.schema';
 export * from './notification.schema';
+export * from './desktop-setup.schema';

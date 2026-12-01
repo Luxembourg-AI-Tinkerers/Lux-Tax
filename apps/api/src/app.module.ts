@@ -15,10 +15,12 @@ import { FilingModule } from './modules/filing/filing.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { FreelanceModule } from './modules/freelance/freelance.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { HealthModule } from './modules/health/health.module';
 
 @Module({
   imports: [
     PrismaModule,
+    HealthModule,
     AuditModule,
     AuthModule,
     UsersModule,

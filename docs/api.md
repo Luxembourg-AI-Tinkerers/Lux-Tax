@@ -1,6 +1,6 @@
 # API reference
 
-**Last updated:** 2026-11-19
+**Last updated:** 2026-12-01
 **Base URL:** `http://localhost:3001` (development)
 **Content type:** `application/json` unless noted. The annex PDF endpoint returns `application/pdf`.
 
@@ -50,6 +50,15 @@ Routes under `/api/households/:id/...` likewise resolve membership from `:id`.
 ### Rate limits
 
 Enabled by default. Buckets: per-IP (all routes), per-IP + submitted e-mail (login, register, refresh: 5 attempts, slow refill). A per-user bucket exists in the guard but is **not currently applied** after authentication; the global guard runs before `JwtAuthGuard`, so `request.user` is undefined there. Disable only for controlled load tests with `RATE_LIMIT_ENABLED=false`.
+
+---
+
+## Health — `/api/health`
+
+| Method | Path | Auth | Body | Response |
+|---|---|---|---|---|
+| GET | `/` | public | — | `{ status: 'ok', timestamp }` |
+| GET | `/ready` | public | — | `{ status: 'ready', database: 'up', timestamp }` (`503` when PostgreSQL is unreachable) |
 
 ---
 

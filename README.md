@@ -8,12 +8,13 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
 [![NestJS](https://img.shields.io/badge/NestJS-12-ea2845.svg)](https://nestjs.com/)
 [![Expo](https://img.shields.io/badge/Expo-v52-000020.svg)](https://expo.dev/)
+[![Electron](https://img.shields.io/badge/Electron-35-47848F.svg)](https://www.electronjs.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748.svg)](https://www.prisma.io/)
-[![Tests](https://img.shields.io/badge/tests-920%20collected-brightgreen.svg)](#testing--quality-assurance)
+[![Tests](https://img.shields.io/badge/tests-962%20collected-brightgreen.svg)](#testing--quality-assurance)
 
 A secure, collaborative personal income tax workspace for individuals and joint-filing households subject to Luxembourg Personal Income Tax (*Impôt sur le revenu des personnes physiques* — IRPP / *Administration des contributions directes* — ACD).
 
-Available as a responsive **Next.js 16** web application, a **NestJS 12** backend API with PostgreSQL and Prisma 7, and native **Expo 52 / React Native 0.76** iOS and Android clients. The tax engine is a pure, deterministic TypeScript package with versioned rule sets for tax years **2025**, **2026**, and a **2028 single-class preview**.
+Available as a responsive **Next.js 16** web application, a **NestJS 12** backend API with PostgreSQL and Prisma 7, a self-contained **Windows Desktop installer & `.exe`** (`apps/desktop`, Electron 35 with embedded PostgreSQL, optional offline Tesseract OCR, and opt-in LM Studio local AI provisioning), and native **Expo 52 / React Native 0.76** iOS and Android clients. The tax engine is a pure, deterministic TypeScript package with versioned rule sets for tax years **2025**, **2026**, and a **2028 single-class preview**.
 
 ---
 
@@ -33,6 +34,7 @@ Available as a responsive **Next.js 16** web application, a **NestJS 12** backen
   - [3. Database Migration and Prisma Setup](#3-database-migration-and-prisma-setup)
   - [4. Seed Database with Test Accounts](#4-seed-database-with-test-accounts)
   - [5. Run Development Servers](#5-run-development-servers)
+- [Windows Desktop Executable & Installer](#windows-desktop-executable--installer)
 - [Default Seed Credentials](#default-seed-credentials)
 - [How AI Works in Lux-Tax](#how-ai-works-in-lux-tax)
   - [Design Boundary: Extraction vs. Statutory Law](#design-boundary-extraction-vs-statutory-law)
@@ -98,6 +100,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 ├── apps/
 │   ├── api/             # NestJS 12 + Fastify 5 API, Prisma 7, PostgreSQL
 │   ├── web/             # Next.js 16 (App Router) + React 19 + Tailwind CSS v4
+│   ├── desktop/         # Electron 35 Windows .exe & NSIS installer (embedded Postgres, OCR, LM Studio)
 │   └── mobile/          # Expo SDK 52 / React Native 0.76 (iOS & Android)
 │
 ├── packages/
@@ -118,6 +121,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 |-------------|-----------|-------------------|------|
 | **API** | `apps/api` | NestJS 12, Fastify 5, Prisma 7, PostgreSQL, Argon2id, Tesseract OCR | `3001` |
 | **Web** | `apps/web` | Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide | `3000` |
+| **Desktop** | `apps/desktop` | Electron 35, NSIS installer, embedded PostgreSQL, Setup Wizard, LM Studio CLI | `13000` / `13001` / `55432` (loopback) |
 | **Mobile** | `apps/mobile` | Expo SDK 52, React Native 0.76, Expo Router 4, SecureStore, Camera | Metro (`8081`) |
 
 > **Redis is not required.** `ioredis` remains a dependency of the API package, but no module imports or connects to it. Rate limiting is an in-process token bucket; the notification outbox is PostgreSQL-backed. A `REDIS_URL` variable is accepted but unused.
@@ -152,18 +156,24 @@ tax-app/
 │   │   │       ├── facts/         # Facts, categories, visibility, bulk confirmation
 │   │   │       ├── filing/        # Form 100, approvals, versions, annex PDF
 │   │   │       ├── freelance/     # Business profiles, metrics, demo data
+│   │   │       ├── health/        # Liveness (/api/health) and DB readiness (/api/health/ready)
 │   │   │       ├── households/    # Tenancy, invitations, roles
 │   │   │       ├── notifications/ # In-app, outbox, SMTP, Expo push, reminders
 │   │   │       ├── questionnaire/ # Tax profile and task resolution
 │   │   │       ├── users/         # Profile, sessions, GDPR export and erasure
 │   │   │       └── workspaces/    # Tax years, readiness
-│   │   └── test/                  # 43 API unit/integration specs + e2e suites
+│   │   └── test/                  # 46 API unit/integration specs + e2e suites
 │   ├── web/
 │   │   ├── src/
 │   │   │   ├── app/               # Auth, invite, and workspace dashboard routes
 │   │   │   ├── components/        # 12 view/modal/help components
 │   │   │   └── lib/               # API client, auth context, help copy, money
 │   │   └── test/                  # Web unit and render specs
+│   ├── desktop/
+│   │   ├── installer/             # Custom NSIS component checkboxes & data-preserving uninstaller
+│   │   ├── scripts/               # Vendor trimming (Postgres/Tesseract), bundle staging, smoke test
+│   │   ├── src/                   # Electron supervisor, Postgres/LM Studio managers, preloads, Setup Wizard
+│   │   └── test/                  # Desktop manager & provisioning unit specs
 │   └── mobile/
 │       ├── app/                   # Expo Router auth and six tab screens
 │       ├── src/                   # Offline queue, app lock, push, deep links
@@ -179,6 +189,7 @@ tax-app/
 - **Runtimes & Tooling:** Node.js `>=20`, pnpm `>=11.18.0`, Turborepo `2.11`, TypeScript `5.8.2`
 - **Backend:** NestJS 12, Fastify 5, Prisma ORM 7 (`@prisma/adapter-pg`), PostgreSQL, Passport JWT, Argon2id, Zod 4
 - **Frontend:** Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide React
+- **Desktop (Windows x64):** Electron 35, `electron-builder` NSIS installer, embedded portable PostgreSQL, pure-Node Prisma-compatible migration runner, stdin-only Argon2id bootstrap seeder, bundled portable Tesseract OCR (EN/FR/DE), opt-in LM Studio (`lms`) local AI orchestrator
 - **Mobile:** Expo SDK 52, React Native 0.76, React 18.3, Expo Router 4, SecureStore, Camera, Document Picker
 - **Document Processing:** Native zero-dependency PDF text reader (`node:zlib`), page-image extractor, Tesseract CLI adapter (`fra` by default), optional vision model endpoint
 - **Notifications:** PostgreSQL transactional outbox, SMTP transport with JSONL sink fallback, Expo Push API
@@ -312,6 +323,32 @@ pnpm --filter @luxtax/mobile start
 
 ---
 
+## Windows Desktop Executable & Installer
+
+Lux-Tax can be built into a self-contained Windows x64 installer (**`Lux-Tax-Setup-<version>.exe`**) that installs **`Lux-Tax.exe`** along with every required runtime prerequisite:
+
+- **Zero external prerequisites required:** Bundles the Electron 35 desktop shell, standalone NestJS API, standalone Next.js 16 web server, trimmed portable PostgreSQL (13 core DLLs, private loopback port `55432`), and optional offline **Tesseract OCR (EN / FR / DE)**.
+- **Optional LM Studio Local AI tickbox:** Available in both the NSIS installer component page and the Setup Wizard — automatically installs LM Studio (`winget` or official silent installer), starts `lms daemon up` and `lms server start --bind 127.0.0.1`, downloads & loads the selected GGUF model (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers the model(s) in `custom_ai_models`, wires `custom_ai_routes`, and allowlists `LOCAL_MODEL_ALLOWED_ORIGINS`.
+- **Branded First-Run Setup Wizard & Auto-Seeding:** Launches automatically after installation and prompts for:
+  1. **Account Type:** *Taxpayer (Personal / Single)*, *Joint Household (2 Spouses)*, *Platform Admin + Taxpayer*, or *Admin + Separate Taxpayer*.
+  2. **Credentials & Tax Workspace:** Verified account(s) (hashed with Argon2id via stdin JSON — never CLI args), Household name, Tax Year (`2025` / `2026`), Tax Class (`CLASS_1` / `CLASS_1A` / `CLASS_2`), Residence, and optional starter demo data.
+  3. **Automatic Provisioning:** Generates unique per-install secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, random DB passwords), applies all 23 SQL migrations, creates a least-privilege `luxtax_app` runtime DB role (preserving append-only audit trails), locks `%LOCALAPPDATA%\Lux-Tax\config` and `pgdata` with user-only Windows ACLs, and launches directly into the workspace with zero Windows Firewall popups (`127.0.0.1` loopback-only).
+
+```powershell
+# Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR
+pnpm desktop:stage
+
+# Run live end-to-end smoke test against staged runtime (Postgres + 23 migrations + seed + API + Web)
+pnpm --filter @luxtax/desktop run smoke-test
+
+# Build Windows NSIS installer into apps/desktop/release/Lux-Tax-Setup-<version>.exe
+pnpm desktop:build
+```
+
+> For build overrides (`LUXTAX_POSTGRES_DIR`, `LUXTAX_TESSERACT_DIR`, Authenticode code signing), per-user data/backup locations, and uninstall behavior, see [`docs/desktop-installer.md`](docs/desktop-installer.md).
+
+---
+
 ## Default Seed Credentials
 
 The seed script (`apps/api/prisma/seed.ts`) creates the following accounts:
@@ -396,7 +433,7 @@ External or local multimodal endpoints sit behind pure contract functions in [`v
 
 - **Chain resolution (`resolveVisionChain`):** Resolves `primaryModelId` followed by `fallbackModelIds` (deduplicated) for `document.ocr.receipt_scan`. Skips models that are not `ACTIVE`, lack `VISION` capability, have no `endpointUrl` (including the four built-in catalog stubs until an operator configures a live endpoint), or fail `modelMaySeeDataClass`.
 - **Pinned extraction prompt (`buildVisionPrompt`):** Fixes the exact `DocumentType` enum values and a **24-field allowlist** (`EXTRACTION_FIELD_NAMES`), prohibits guessing, rounding, or summing unprinted totals, enforces `.` decimals in EUR, and passes any non-`UNKNOWN` uploader hint for confirmation or correction.
-- **Deterministic transport (`callModel`):** Dispatches OpenAI-compatible JSON-mode requests (`temperature: 0`, `response_format: { type: 'json_object' }`, base64 `image_url`) with a `20 s` per-model `AbortSignal.timeout`, falling through to the next fallback model or Tier 3 OCR on HTTP error or unparseable output.
+- **Deterministic transport (`callModel`):** Normalizes OpenAI-compatible `/v1` base URLs to `/v1/chat/completions`, extracts page images from scanned PDFs before calling vision models, dispatches JSON-mode requests (`temperature: 0`, strict `VISION_EXTRACTION_JSON_SCHEMA` for `LOCAL` endpoints such as LM Studio or `json_object` for hosted providers with automatic HTTP 400 fallback, base64 `image_url`) with a configurable `VISION_MODEL_TIMEOUT_MS` (default `20 s`, `90 s` for desktop local GGUF inference), falling through to the next fallback model or Tier 3 OCR on HTTP error or unparseable output.
 - **Untrusted-output sanitization (`parseVisionExtraction`):**
   1. Extracts the first JSON object (`extractJsonObject`), tolerating markdown fences or preambles while returning `null` on pure prose or broken JSON.
   2. Rejects any field outside the 24-name allowlist and records its name in `rejectedFields[]` inside `DocumentExtraction.rawJson`.
@@ -407,7 +444,7 @@ External or local multimodal endpoints sit behind pure contract functions in [`v
 
 Platform administrators (gated by `PlatformAdminGuard` on `ADMIN_EMAILS` + verified e-mail) manage AI configuration through `/api/admin` and [`AdminConsoleView.tsx`](apps/web/src/components/AdminConsoleView.tsx):
 
-- **Model catalog (`custom_ai_models`):** Ships four built-in definitions (`Docling Document Parser`, `PaddleOCR Layout & Scans`, `Qwen3.5-4B Narrow Field Extractor`, `Qwen3-VL-4B Vision Specialist` as endpoint-less catalog entries) alongside custom model registration with presets for Mistral Large (EU Sovereign), OpenAI GPT-4o, Anthropic Claude 3.5 Sonnet, Groq Llama 3.3 70B, local Ollama/vLLM (`http://localhost:11434/v1`), or custom OpenAI/Anthropic-compatible endpoints.
+- **Model catalog (`custom_ai_models`):** Ships four built-in definitions (`Docling Document Parser`, `PaddleOCR Layout & Scans`, `Qwen3.5-4B Narrow Field Extractor`, `Qwen3-VL-4B Vision Specialist` as endpoint-less catalog entries) alongside custom model registration with presets for Mistral Large (EU Sovereign), OpenAI GPT-4o, Anthropic Claude 3.5 Sonnet, Groq Llama 3.3 70B, local **LM Studio** (`http://127.0.0.1:1234/v1`), local Ollama/vLLM (`http://localhost:11434/v1`), or custom OpenAI/Anthropic-compatible endpoints.
 - **Task-based routing (`custom_ai_routes`):** Maintains seven named routes (`document.ocr.receipt_scan`, `document.extract.salary_certificate`, `document.extract.mortgage_certificate`, `document.extract.freelance_invoice`, `document.extract.business_expense`, `return.missing_information`, `assessment.compare_bulletin`) tracking primary/fallback chains, `promptVersion`, `outputSchemaVersion`, `timeoutMs`, `maxDataClass`, and `activeRolloutPercentage`. At runtime, `ReceiptAiVisionService` actively resolves `document.ocr.receipt_scan`; the remaining tasks are currently served deterministically in-process by the certificate/receipt parsers and questionnaire readiness rules while preserving route governance metadata.
 - **Evaluations & confidence honesty (`GET /api/admin/evaluations`):** Tracks benchmark runs (`luxembourg-salary-golden-50`, `luxembourg-scans-golden-30`, `luxembourg-reasoning-golden-40`) with exact-match rate, schema validity, hallucination rate, and average latency. In live extraction, deterministic parsers emit fixed confidence (`0.88–0.96`) and vision models report clamped raw scores — confidence calibration against a labelled multi-document production corpus remains explicitly in the [document automation backlog](docs/document-automation.md#backlog-explicitly-not-done) rather than being fabricated.
 
@@ -415,7 +452,7 @@ Platform administrators (gated by `PlatformAdminGuard` on `ADMIN_EMAILS` + verif
 
 - **Four-tier data-class gate ([`data-class-policy.ts`](apps/api/src/modules/admin/data-class-policy.ts)):** Orders sensitivity as `PUBLIC < SYNTHETIC < REDACTED_CUSTOMER < CUSTOMER_DOCUMENT` (fail-closed on unknown values). Enforced at **three** checkpoints: route assignment (`updateModelRoute`), model modification/health probing (`updateModel` / `testModelConnection`), and call-time chain resolution (`resolveVisionChain`). A `PUBLIC` or `SYNTHETIC` model can never be wired into a customer-document route even as a fallback.
 - **Encrypted API keys at rest ([`model-key-cipher.ts`](apps/api/src/modules/admin/model-key-cipher.ts)):** Custom model keys are sealed as `v1:<iv>:<authTag>:<ciphertext>` AES-256-GCM envelopes using `MODEL_KEY_ENCRYPTION_KEY` (32-byte hex). Writes fail closed if the encryption key is missing, stored secrets are masked (`••••••••`) in API responses, and admin probes (`POST /api/admin/models/test`) decrypt stored keys only in-memory for the probe call (failing closed if decryption fails). *(Note: `AdminService.getModels()` exposes the masked DTO view, so `ReceiptAiVisionService.callModel` currently dispatches to vision endpoints that do not require stored-secret decryption unless wired with decrypted key lookup.)*
-- **SSRF protection on model probes ([`outbound-url-policy.ts`](apps/api/src/modules/admin/outbound-url-policy.ts)):** `assertEndpointUrlAllowed` rejects non-`https:` schemes (permitting loopback `http:` only outside `NODE_ENV=production`), embedded URL credentials, cloud metadata hostnames (`metadata.google.internal`, `instance-data`, etc.), and RFC 1918, loopback, link-local, CGNAT, multicast, or reserved IPv4/IPv6 ranges (including IPv4-mapped `::ffff:` addresses), performs pre-flight DNS resolution, and sets `redirect: 'manual'` so 3xx redirects cannot pivot into internal networks.
+- **SSRF protection on model probes ([`outbound-url-policy.ts`](apps/api/src/modules/admin/outbound-url-policy.ts)):** `assertEndpointUrlAllowed` rejects non-`https:` schemes (permitting loopback `http:` only outside `NODE_ENV=production` or for exact loopback origins explicitly allowlisted in `LOCAL_MODEL_ALLOWED_ORIGINS`, such as desktop LM Studio at `http://127.0.0.1:1234`), embedded URL credentials, cloud metadata hostnames (`metadata.google.internal`, `instance-data`, etc.), and RFC 1918, unlisted loopback, link-local, CGNAT, multicast, or reserved IPv4/IPv6 ranges (including IPv4-mapped `::ffff:` addresses), performs pre-flight DNS resolution, and sets `redirect: 'manual'` so 3xx redirects cannot pivot into internal networks.
 - **Idempotent re-extraction & data minimisation:**
   - `POST /api/workspaces/:workspaceId/documents/:documentId/reextract` constrains `storagePath` inside the workspace upload directory, leaves already-confirmed `ConfirmedFact` rows intact (`onDelete: SetNull`, skipping `fieldKey`s already confirmed for that document so figures are never double-counted), replaces only unconfirmed candidates in a transaction, and audits `DOCUMENT_REEXTRACTED`.
   - **Automatic staging cleanup:** Once every `ExtractedFact` on a document is confirmed (`remaining === 0`), [`FactsService.confirmFact`](apps/api/src/modules/facts/facts.service.ts) nulls `DocumentExtraction.extractedText` and clears `rawJson` so sensitive raw document text is not persisted beyond review.
@@ -495,16 +532,17 @@ The engine never throws on hostile input; it reports and skips non-finite values
 
 ## Testing & Quality Assurance
 
-Measured on 2026-11-19 in this workspace:
+Measured on 2026-12-01 in this workspace:
 
 | Suite | Command | Result |
 |-------|---------|--------|
 | Tax engine | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/tax-engine/test/*.spec.ts` | **214 / 214** |
 | Validation | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/validation/test/*.spec.ts` | **34 / 34** |
 | Design tokens & translations | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/design-tokens/test/*.spec.ts` | **9 / 9** |
-| API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/api/test/*.spec.ts` | **449 collected, 447 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
+| API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **465 collected, 463 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
 | Mobile | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/mobile/test/*.spec.ts` | **134 / 134** |
-| Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **80 / 80** (React 19 `react-test-renderer`, same instance as the app) |
+| Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **92 / 92** (React 19 `react-test-renderer`, same instance as the app) |
+| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run smoke-test` | **14 / 14** unit specs + **live staged end-to-end smoke test** under packaged `Lux-Tax.exe` (PostgreSQL + 23 migrations + seed + API + Next.js standalone) |
 
 The root scripts:
 
@@ -583,6 +621,7 @@ All routes are JSON over HTTP. Authenticated routes require `Authorization: Bear
 | Route group | Base path | Key capabilities |
 |-------------|-----------|------------------|
 | **Auth** | `/api/auth` | Register, login (optional `totpCode`), refresh, verify e-mail, resend verification, MFA enrol/activate/disable, logout |
+| **Health** | `/api/health` | Liveness (`/api/health`) and PostgreSQL readiness (`/api/health/ready`) |
 | **Users** | `/api/users` | `me`, profile update, sessions, GDPR export, account erasure |
 | **Households** | `/api/households` | Create/list/get, invite a `CO_FILER` or `VIEWER`, invitation details, accept |
 | **Workspaces** | `/api/households/:id/workspaces` | List, get by year, initialise, readiness |
@@ -618,6 +657,7 @@ For request bodies, response shapes, roles, and error behaviour, see [`docs/api.
 - [`docs/luxembourg-resident-tax-optimisation-checklist-2025-2026.md`](docs/luxembourg-resident-tax-optimisation-checklist-2025-2026.md) — legal checklist and engine coverage matrix.
 - [`docs/data-retention.md`](docs/data-retention.md) — GDPR retention and erasure policy.
 - [`docs/dependency-security.md`](docs/dependency-security.md) — dependency advisories, overrides, and residual risk.
+- [`docs/desktop-installer.md`](docs/desktop-installer.md) — Windows desktop executable (`Lux-Tax.exe`), NSIS installer, embedded PostgreSQL, offline OCR, and LM Studio setup guide.
 - [`docs/8775-activation-handoff.md`](docs/8775-activation-handoff.md) — the four-step activation runbook for pending law.
 - [`implementation-tracker.md`](implementation-tracker.md) — chronological implementation log (historical record; current state is this README and the codemaps).
 

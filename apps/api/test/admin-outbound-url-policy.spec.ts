@@ -196,4 +196,41 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     assert.strictEqual(isLoopbackHost('[::1]'), true);
     assert.strictEqual(isLoopbackHost('not-localhost.example'), false);
   });
+
+  test('explicit LOCAL_MODEL_ALLOWED_ORIGINS allows only matching loopback origin in production', async () => {
+    const allowedLocalOrigins = ['http://127.0.0.1:1234', 'http://localhost:1234'];
+
+    const lmsIp = await assertEndpointUrlAllowed('http://127.0.0.1:1234/v1/models', {
+      production: true,
+      allowedLocalOrigins,
+    });
+    assert.strictEqual(lmsIp.allowed, true);
+
+    const lmsLocalhost = await assertEndpointUrlAllowed('http://localhost:1234/v1/chat/completions', {
+      production: true,
+      allowedLocalOrigins,
+      resolveHost: resolveTo('127.0.0.1'),
+    });
+    assert.strictEqual(lmsLocalhost.allowed, true);
+
+    // Different loopback port (e.g. Postgres or API) must remain blocked.
+    const wrongPort = await assertEndpointUrlAllowed('http://127.0.0.1:55432/v1', {
+      production: true,
+      allowedLocalOrigins,
+    });
+    assert.strictEqual(wrongPort.allowed, false);
+
+    // Non-loopback origins in the allowlist are ignored (cannot bypass metadata/RFC1918 rules).
+    const metadata = await assertEndpointUrlAllowed('http://169.254.169.254/latest/meta-data/', {
+      production: true,
+      allowedLocalOrigins: ['http://169.254.169.254', 'http://10.0.0.5:1234'],
+    });
+    assert.strictEqual(metadata.allowed, false);
+
+    const rfc1918 = await assertEndpointUrlAllowed('http://10.0.0.5:1234/v1', {
+      production: true,
+      allowedLocalOrigins: ['http://10.0.0.5:1234'],
+    });
+    assert.strictEqual(rfc1918.allowed, false);
+  });
 });

@@ -5,8 +5,10 @@ import { readDocumentText } from './text/document-text';
 import { extractPdfPageImages, type PdfPageImage } from './text/pdf-images';
 import { TesseractCliOcrEngine, type OcrEngine } from './ocr/ocr-engine';
 import {
+  VISION_EXTRACTION_JSON_SCHEMA,
   buildVisionPrompt,
   parseVisionExtraction,
+  resolveChatCompletionsUrl,
   resolveVisionChain,
   type VisionField,
 } from './extraction/vision-contract';
@@ -58,7 +60,12 @@ function stripAccents(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-const VISION_TIMEOUT_MS = 20_000;
+const DEFAULT_VISION_TIMEOUT_MS = 20_000;
+
+function visionTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = Number(env.VISION_MODEL_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed >= 1_000 ? parsed : DEFAULT_VISION_TIMEOUT_MS;
+}
 
 @Injectable()
 export class ReceiptAiVisionService {
@@ -152,9 +159,20 @@ export class ReceiptAiVisionService {
     const prompt = buildVisionPrompt(fileName, hint);
     const failures: string[] = [];
 
+    // OpenAI / LM Studio vision endpoints accept image MIME types, not raw PDFs.
+    // For scanned PDFs, reuse the page-image extractor so local vision models
+    // can inspect the first rendered page directly.
+    const visionPayload = this.resolveVisionImagePayload(fileBuffer, mimeType);
+    if (!visionPayload) return null;
+
     for (const model of chain) {
       try {
-        const content = await this.callModel(model, fileBuffer, mimeType, prompt);
+        const content = await this.callModel(
+          model,
+          visionPayload.data,
+          visionPayload.mimeType,
+          prompt,
+        );
         if (!content) {
           failures.push(`${model.displayName}: no answer`);
           continue;
@@ -298,40 +316,78 @@ export class ReceiptAiVisionService {
     };
   }
 
+  private resolveVisionImagePayload(
+    fileBuffer: Buffer,
+    mimeType: string,
+  ): { data: Buffer; mimeType: string } | null {
+    if (mimeType.startsWith('image/')) {
+      return { data: fileBuffer, mimeType };
+    }
+    if (mimeType === 'application/pdf') {
+      const images = extractPdfPageImages(fileBuffer);
+      if (images.length > 0) {
+        return { data: images[0].data, mimeType: images[0].mimeType };
+      }
+      return null;
+    }
+    return { data: fileBuffer, mimeType };
+  }
+
   /** POSTs the document to an OpenAI-compatible chat completion endpoint. */
   private async callModel(
-    model: { endpointUrl?: string; modelIdentifier: string; apiKey?: string },
+    model: { endpointUrl?: string; modelIdentifier: string; apiKey?: string; providerType?: string },
     fileBuffer: Buffer,
     mimeType: string,
     prompt: string,
   ): Promise<string | null> {
     if (!model.endpointUrl) return null;
 
-    const response = await fetch(model.endpointUrl, {
+    const targetUrl = resolveChatCompletionsUrl(model.endpointUrl);
+    const timeoutMs = visionTimeoutMs();
+    const basePayload = {
+      model: model.modelIdentifier,
+      temperature: 0,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${mimeType};base64,${fileBuffer.toString('base64')}` },
+            },
+          ],
+        },
+      ],
+    };
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {}),
+    };
+
+    const primaryFormat =
+      model.providerType === 'LOCAL'
+        ? VISION_EXTRACTION_JSON_SCHEMA
+        : { type: 'json_object' };
+
+    let response = await fetch(targetUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        model: model.modelIdentifier,
-        temperature: 0,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${mimeType};base64,${fileBuffer.toString('base64')}` },
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'json_object' },
-      }),
-      signal: AbortSignal.timeout(VISION_TIMEOUT_MS),
+      headers,
+      body: JSON.stringify({ ...basePayload, response_format: primaryFormat }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
+
+    // Some local OpenAI-compatible servers reject `json_object` (or strict `json_schema`).
+    // Retry once without `response_format` because `parseVisionExtraction` strictly validates JSON.
+    if (response.status === 400) {
+      response = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(basePayload),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);

@@ -49,6 +49,9 @@ out/
 .eslintcache
 uploads/
 apps/api/uploads/
+apps/desktop/.vendor-cache/
+apps/desktop/.staged/
+apps/desktop/release/
 
 # Research source PDFs
 100f-2025.pdf

@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lux-Tax — Initial Setup Wizard</title>
+    <link rel="stylesheet" href="./wizard.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">LT</div>
+          <div>
+            <h1>Luxembourg Personal Tax Workspace</h1>
+            <p class="subtitle">Local Desktop Setup &amp; Database Provisioning</p>
+          </div>
+        </div>
+        <span class="version-pill" id="app-version">v0.1.0</span>
+      </header>
+
+      <nav class="stepper" aria-label="Setup progress">
+        <div class="step-pill active" data-step-pill="1"><span>1</span> Account Type</div>
+        <div class="step-pill" data-step-pill="2"><span>2</span> Details &amp; Tax Profile</div>
+        <div class="step-pill" data-step-pill="3"><span>3</span> OCR &amp; LM Studio AI</div>
+        <div class="step-pill" data-step-pill="4"><span>4</span> Provisioning</div>
+        <div class="step-pill" data-step-pill="5"><span>5</span> Ready</div>
+      </nav>
+
+      <main class="card">
+        <div id="form-error" class="alert alert-error hidden" role="alert"></div>
+
+        <!-- STEP 1: Account Type -->
+        <section class="step-panel" data-step="1">
+          <h2>Choose your account setup</h2>
+          <p class="lead">
+            Lux-Tax initializes a private, loopback-only PostgreSQL database on your computer and
+            pre-seeds your verified account(s) automatically.
+          </p>
+
+          <div class="preset-grid" role="radiogroup" aria-label="Account type">
+            <label class="preset-card selected" data-preset-card="TAXPAYER_SINGLE">
+              <input type="radio" name="preset" value="TAXPAYER_SINGLE" checked />
+              <div class="preset-head">
+                <strong>Taxpayer (Personal / Single)</strong>
+                <span class="badge badge-sky">Standard</span>
+              </div>
+              <p>
+                Creates one verified Primary Filer account and tax workspace (Class 1 or 1a).
+                Platform Admin console stays disabled (fail-closed).
+              </p>
+            </label>
+
+            <label class="preset-card" data-preset-card="TAXPAYER_JOINT">
+              <input type="radio" name="preset" value="TAXPAYER_JOINT" />
+              <div class="preset-head">
+                <strong>Joint Household (2 Spouses)</strong>
+                <span class="badge badge-indigo">Class 2</span>
+              </div>
+              <p>
+                Creates Primary Filer + Spouse (Co-Filer) accounts pre-linked in one shared
+                household so both spouses can collaborate immediately.
+              </p>
+            </label>
+
+            <label class="preset-card" data-preset-card="ADMIN_AND_TAXPAYER">
+              <input type="radio" name="preset" value="ADMIN_AND_TAXPAYER" />
+              <div class="preset-head">
+                <strong>Platform Admin + Taxpayer</strong>
+                <span class="badge badge-amber">Admin</span>
+              </div>
+              <p>
+                Creates a Primary Filer account also allowlisted in <code>ADMIN_EMAILS</code> to
+                manage AI models, LM Studio routes, rule packages, and audit logs.
+              </p>
+            </label>
+
+            <label class="preset-card" data-preset-card="ADMIN_PLUS_SEPARATE_TAXPAYER">
+              <input type="radio" name="preset" value="ADMIN_PLUS_SEPARATE_TAXPAYER" />
+              <div class="preset-head">
+                <strong>Admin + Separate Taxpayer</strong>
+                <span class="badge badge-emerald">2 Accounts</span>
+              </div>
+              <p>
+                Creates a dedicated Platform Administrator account alongside a separate Standard
+                Taxpayer account in its own household.
+              </p>
+            </label>
+          </div>
+
+          <div class="actions">
+            <span class="hint" id="data-dir-hint">Data location: %LOCALAPPDATA%\Lux-Tax</span>
+            <button type="button" class="btn btn-primary" id="btn-step1-next">
+              Continue &rarr;
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 2: Account & Tax Profile -->
+        <section class="step-panel hidden" data-step="2">
+          <h2>Account credentials &amp; tax workspace</h2>
+          <p class="lead">
+            Passwords are hashed locally with Argon2id and never written to disk in plaintext.
+          </p>
+
+          <div class="fieldset">
+            <h3 id="primary-heading">Primary Taxpayer Account</h3>
+            <div class="grid-2">
+              <label class="field">
+                <span>First Name</span>
+                <input id="primary-first" type="text" placeholder="Jean" autocomplete="given-name" />
+              </label>
+              <label class="field">
+                <span>Last Name</span>
+                <input id="primary-last" type="text" placeholder="Dupont" autocomplete="family-name" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Email Address</span>
+              <input id="primary-email" type="email" placeholder="jean.dupont@example.lu" autocomplete="email" />
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>Password</span>
+                <input id="primary-password" type="password" placeholder="Min. 8 chars, letters &amp; numbers" />
+              </label>
+              <label class="field">
+                <span>Confirm Password</span>
+                <input id="primary-password-confirm" type="password" placeholder="Re-enter password" />
+              </label>
+            </div>
+            <p class="micro-hint">
+              Must be at least 8 characters, contain at least one letter and one number, and avoid common passwords.
+            </p>
+          </div>
+
+          <div class="fieldset hidden" id="secondary-section">
+            <h3 id="secondary-heading">Spouse / Co-Filer Account</h3>
+            <div class="grid-2">
+              <label class="field">
+                <span>First Name</span>
+                <input id="secondary-first" type="text" placeholder="Claire" />
+              </label>
+              <label class="field">
+                <span>Last Name</span>
+                <input id="secondary-last" type="text" placeholder="Dupont" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Email Address</span>
+              <input id="secondary-email" type="email" placeholder="claire.dupont@example.lu" />
+            </label>
+            <div class="grid-2">
+              <label class="field">
+                <span>Password</span>
+                <input id="secondary-password" type="password" placeholder="Min. 8 chars, letters &amp; numbers" />
+              </label>
+              <label class="field">
+                <span>Confirm Password</span>
+                <input id="secondary-password-confirm" type="password" placeholder="Re-enter password" />
+              </label>
+            </div>
+          </div>
+
+          <div class="fieldset">
+            <h3>Initial Household &amp; Tax Year</h3>
+            <div class="grid-2">
+              <label class="field">
+                <span>Household Name</span>
+                <input id="household-name" type="text" placeholder="Dupont Household" />
+              </label>
+              <label class="field">
+                <span>Tax Year</span>
+                <select id="tax-year">
+                  <option value="2025" selected>2025 (Official ACD Filing)</option>
+                  <option value="2026">2026 (Current Year Preview)</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>Tax Class</span>
+                <select id="tax-class">
+                  <option value="CLASS_1" selected>Class 1 — Single</option>
+                  <option value="CLASS_1A">Class 1a — Single w/ children, 65+, widow(er)</option>
+                  <option value="CLASS_2">Class 2 — Married / Civil Partnership</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Tax Residence</span>
+                <select id="tax-residence">
+                  <option value="RESIDENT" selected>Luxembourg Resident</option>
+                  <option value="NON_RESIDENT">Non-Resident (Art. 157ter)</option>
+                </select>
+              </label>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="include-demo-data" />
+              <span>
+                <strong>Include sample starter tax facts</strong>
+                <small>Pre-loads a sample Luxembourg salary certificate so you can try calculations immediately.</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="actions">
+            <button type="button" class="btn btn-secondary" id="btn-step2-back">&larr; Back</button>
+            <button type="button" class="btn btn-primary" id="btn-step2-next">Continue &rarr;</button>
+          </div>
+        </section>
+
+        <!-- STEP 3: OCR & LM Studio Integration -->
+        <section class="step-panel hidden" data-step="3">
+          <h2>Local OCR &amp; LM Studio AI Integration</h2>
+          <p class="lead">
+            Native PDF certificates always extract offline with zero AI required. Enable optional
+            local OCR or LM Studio vision models to read photographed receipts and scanned PDFs
+            without sending your documents to the cloud.
+          </p>
+
+          <div class="integration-card">
+            <label class="checkbox-row">
+              <input type="checkbox" id="enable-ocr" checked />
+              <span>
+                <strong>Offline Document OCR — Tesseract (French / English / German)</strong>
+                <small id="ocr-status-text">Checking bundled Tesseract OCR...</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="integration-card lmstudio-card">
+            <div class="integration-top">
+              <label class="checkbox-row">
+                <input type="checkbox" id="enable-lmstudio" />
+                <span>
+                  <strong>Enable Local AI via LM Studio (Auto-install, Download &amp; Configure Models)</strong>
+                  <small>
+                    Automatically installs LM Studio if needed, starts its local loopback server
+                    (127.0.0.1), downloads the required GGUF vision/extraction model(s), and wires
+                    them into Lux-Tax's AI Model Registry and routes.
+                  </small>
+                </span>
+              </label>
+              <button type="button" class="btn btn-ghost" id="btn-recheck-lms">Re-check</button>
+            </div>
+
+            <div class="lms-status-bar" id="lms-status-bar">Checking LM Studio status...</div>
+
+            <div id="lmstudio-options" class="lms-options hidden">
+              <div class="field">
+                <span>Required Model Profile</span>
+                <div class="profile-list">
+                  <label class="profile-option">
+                    <input type="radio" name="lms-profile" value="compact-multimodal" checked />
+                    <div>
+                      <strong>Compact Multimodal — Recommended (~3.0 GB)</strong>
+                      <small><code>qwen/qwen3-vl-4b</code> — single model for Vision receipt scanning &amp; Text extraction.</small>
+                    </div>
+                  </label>
+                  <label class="profile-option">
+                    <input type="radio" name="lms-profile" value="high-accuracy-pair" />
+                    <div>
+                      <strong>High-Accuracy Vision + Text Pair (~6.5 GB)</strong>
+                      <small><code>qwen/qwen2.5-vl-7b-instruct</code> (Vision) + <code>qwen/qwen3.5-4b</code> (Text).</small>
+                    </div>
+                  </label>
+                  <label class="profile-option">
+                    <input type="radio" name="lms-profile" value="custom" />
+                    <div>
+                      <strong>Custom LM Studio Model Slug</strong>
+                      <small>Specify your own GGUF or Hugging Face model handle for <code>lms get</code>.</small>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div id="custom-slug-fields" class="grid-2 hidden">
+                <label class="field">
+                  <span>Vision Model Slug (required)</span>
+                  <input id="custom-vision-slug" type="text" placeholder="qwen/qwen3-vl-4b" />
+                </label>
+                <label class="field">
+                  <span>Text Model Slug (optional)</span>
+                  <input id="custom-text-slug" type="text" placeholder="qwen/qwen3.5-4b" />
+                </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="field">
+                  <span>LM Studio Loopback Port</span>
+                  <input id="lms-port" type="number" min="1024" max="65535" value="1234" />
+                </label>
+                <div class="checkbox-stack">
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="lms-autostart" checked />
+                    <span>Auto-start LM Studio when Lux-Tax opens</span>
+                  </label>
+                  <label class="checkbox-inline">
+                    <input type="checkbox" id="lms-continue-on-error" checked />
+                    <span>Finish tax setup even if model download fails (offline fallback)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" class="btn btn-secondary" id="btn-step3-back">&larr; Back</button>
+            <button type="button" class="btn btn-primary" id="btn-start-setup">
+              Initialize &amp; Set Up Lux-Tax &rarr;
+            </button>
+          </div>
+        </section>
+
+        <!-- STEP 4: Provisioning Progress -->
+        <section class="step-panel hidden" data-step="4">
+          <h2>Setting up your local tax environment</h2>
+          <p class="lead">
+            Initializing embedded PostgreSQL, running migrations, seeding your account(s), and
+            configuring selected integrations...
+          </p>
+
+          <ul class="progress-list" id="progress-list">
+            <li data-progress-step="directories"><span class="dot"></span><div><strong>Local Directories &amp; ACL</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="secrets"><span class="dot"></span><div><strong>Cryptographic Secrets &amp; Ports</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="postgres"><span class="dot"></span><div><strong>Embedded PostgreSQL Cluster</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="migrations"><span class="dot"></span><div><strong>Database Schema Migrations</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="lmstudio"><span class="dot"></span><div><strong>LM Studio &amp; Required Models</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="seed"><span class="dot"></span><div><strong>Seed Accounts, Household &amp; Routes</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="config"><span class="dot"></span><div><strong>Protected Desktop Configuration</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="launch"><span class="dot"></span><div><strong>Start Local API &amp; Tax Workspace</strong><small>Waiting...</small></div></li>
+          </ul>
+
+          <div id="download-bar-wrap" class="download-bar-wrap hidden">
+            <div class="download-bar-label">
+              <span id="download-bar-text">Downloading...</span>
+              <span id="download-bar-pct">0%</span>
+            </div>
+            <div class="download-bar-track"><div id="download-bar-fill"></div></div>
+          </div>
+
+          <details class="log-drawer">
+            <summary>Show live setup log</summary>
+            <pre id="setup-log"></pre>
+          </details>
+
+          <div class="actions hidden" id="step4-error-actions">
+            <button type="button" class="btn btn-secondary" id="btn-step4-back">&larr; Back to Settings</button>
+            <button type="button" class="btn btn-primary" id="btn-step4-retry">Retry Setup</button>
+          </div>
+        </section>
+
+        <!-- STEP 5: Complete Summary -->
+        <section class="step-panel hidden" data-step="5">
+          <div class="success-banner">
+            <div class="success-icon" aria-hidden="true">&#10003;</div>
+            <div>
+              <h2>Lux-Tax is ready!</h2>
+              <p>Your local database is initialized, migrated, and seeded with your account details.</p>
+            </div>
+          </div>
+
+          <div id="summary-warning" class="alert alert-warning hidden"></div>
+
+          <div class="summary-box">
+            <h3>Provisioned Accounts</h3>
+            <ul id="summary-accounts" class="summary-list"></ul>
+          </div>
+
+          <div class="summary-box">
+            <h3>Active Local Services</h3>
+            <ul id="summary-services" class="summary-list"></ul>
+          </div>
+
+          <div class="actions">
+            <span class="hint">Next time you open Lux-Tax.exe, it launches directly into your workspace.</span>
+            <button type="button" class="btn btn-primary btn-lg" id="btn-launch-workspace">
+              Start Doing My Taxes &rarr;
+            </button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="./wizard.js"></script>
+  </body>
+</html>

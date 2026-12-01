@@ -4,10 +4,12 @@ import { DocumentType } from '@luxtax/contracts';
 import type { ModelDefinitionDto, ModelRouteDto } from '@luxtax/contracts';
 import {
   EXTRACTION_FIELD_NAMES,
+  VISION_EXTRACTION_JSON_SCHEMA,
   buildVisionPrompt,
   modelMaySeeDataClass,
   normalizeAmount,
   parseVisionExtraction,
+  resolveChatCompletionsUrl,
   resolveVisionChain,
 } from '../src/modules/documents/extraction/vision-contract';
 
@@ -237,5 +239,40 @@ describe('vision contract — which model may be called', () => {
 
   test('no eligible model means an empty chain, which the user is told about', () => {
     assert.deepEqual(resolveVisionChain(route(), []), []);
+  });
+});
+
+describe('vision contract — OpenAI / LM Studio endpoint and schema', () => {
+  test('appends /chat/completions to OpenAI-compatible /v1 base URLs', () => {
+    assert.equal(
+      resolveChatCompletionsUrl('http://127.0.0.1:1234/v1'),
+      'http://127.0.0.1:1234/v1/chat/completions',
+    );
+    assert.equal(
+      resolveChatCompletionsUrl('http://localhost:1234/v1/'),
+      'http://localhost:1234/v1/chat/completions',
+    );
+    assert.equal(
+      resolveChatCompletionsUrl('https://api.openai.com/v1'),
+      'https://api.openai.com/v1/chat/completions',
+    );
+  });
+
+  test('preserves URLs that already point at /chat/completions or custom paths', () => {
+    assert.equal(
+      resolveChatCompletionsUrl('http://127.0.0.1:1234/v1/chat/completions'),
+      'http://127.0.0.1:1234/v1/chat/completions',
+    );
+    assert.equal(
+      resolveChatCompletionsUrl('https://ocr.example.test/custom-vision'),
+      'https://ocr.example.test/custom-vision',
+    );
+  });
+
+  test('exports a strict json_schema compatible with LM Studio structured outputs', () => {
+    assert.equal(VISION_EXTRACTION_JSON_SCHEMA.type, 'json_schema');
+    assert.equal(VISION_EXTRACTION_JSON_SCHEMA.json_schema.strict, true);
+    assert.ok(VISION_EXTRACTION_JSON_SCHEMA.json_schema.schema.properties.documentType);
+    assert.ok(VISION_EXTRACTION_JSON_SCHEMA.json_schema.schema.properties.fields);
   });
 });

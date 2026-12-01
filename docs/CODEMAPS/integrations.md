@@ -1,6 +1,6 @@
 # Integrations codemap
 
-**Last updated:** 2026-11-19
+**Last updated:** 2026-12-01
 **Scope:** every external system the API talks to, and where the adapter lives.
 
 The application is intentionally dependency-light. PostgreSQL is the only required external service. Everything else is optional and degrades to a documented local state.
@@ -14,7 +14,7 @@ The application is intentionally dependency-light. PostgreSQL is the only requir
 | PostgreSQL | **Yes** | `PrismaService`, `@prisma/adapter-pg` | Process fails to start or requests 5xx; DB errors are never exposed |
 | SMTP e-mail | No | `notifications/adapters/smtp-email.transport.ts` | Falls back to JSONL sink when `SMTP_HOST` unset; delivery retries in the outbox |
 | Expo Push | No | `notifications/adapters/expo-push.transport.ts` | Delivery `SKIPPED` when no device; transport errors retry then `FAILED` |
-| Vision model HTTP endpoints | No | `documents/extraction/vision-contract.ts` + admin registry | Falls through the model chain, then local OCR, then `NEEDS_OCR` |
+| Vision model HTTP endpoints (incl. LM Studio) | No | `documents/extraction/vision-contract.ts` + admin registry + `apps/desktop/src/main/lmstudio-manager.ts` | Falls through the model chain, then local OCR, then `NEEDS_OCR` |
 | Tesseract OCR CLI | No | `documents/ocr/ocr-engine.ts` | `NOT_CONFIGURED` before spawn; `NEEDS_OCR` with a reason |
 | Redis | **No** | — | `ioredis` is installed but unused; no connection is opened |
 
@@ -145,19 +145,23 @@ EXPO_PUSH_ENDPOINT=              # override for a proxy or test server
 1. `resolveVisionChain` orders primary → fallbacks.
 2. Skips disabled, text-only, endpoint-less models.
 3. Enforces the route's `maxDataClass` at call time (not only at registration).
-4. Sends the pinned prompt from `buildVisionPrompt` (24 field names + JSON shape).
+4. Normalizes OpenAI-compatible `/v1` base URLs via `resolveChatCompletionsUrl`, extracts page images from scanned PDFs before vision dispatch, and sends the pinned prompt from `buildVisionPrompt` (24 field names + JSON shape; strict `VISION_EXTRACTION_JSON_SCHEMA` for `LOCAL` endpoints like LM Studio with HTTP 400 fallback).
 5. `parseVisionExtraction` rejects prose, normalises amounts (`1.234,56` / `1,234.56`), keeps the best duplicate answer, drops unknown fields with a report, and refuses an answer with neither type nor figure.
-6. Each model has a 20 s timeout; failure logs the model and falls to the next.
+6. Each model has a configurable timeout (`VISION_MODEL_TIMEOUT_MS`, default `20 s`, `90 s` for desktop local LM Studio); failure logs the model and falls to the next.
 
 **Security**
 
 - API keys encrypted at rest with AES-256-GCM (`MODEL_KEY_ENCRYPTION_KEY`, 32-byte hex). Keys are never returned in plaintext.
 - `outbound-url-policy.ts` blocks:
-  - non-https endpoints (except an explicit localhost in development),
-  - loopback, link-local, private (RFC 1918), CGNAT, multicast, reserved ranges,
+  - non-https endpoints (except an explicit localhost in development, or exact loopback origins allowlisted via `LOCAL_MODEL_ALLOWED_ORIGINS` such as desktop LM Studio `http://127.0.0.1:1234`),
+  - unlisted loopback, link-local, private (RFC 1918), CGNAT, multicast, reserved ranges,
   - IPv6 loopback/link-local/unique-local and IPv4-mapped equivalents,
   - cloud metadata hostnames (`metadata.google.internal`, `instance-data`, …).
 - DNS is resolved before the call; the policy is static-destination protection, not a DNS-rebinding defence (documented in the source).
+
+**Desktop LM Studio orchestration (`apps/desktop/src/main/lmstudio-manager.ts`)**
+- Opt-in during Windows NSIS installation and the first-run Setup Wizard.
+- Installs LM Studio via `winget` (or direct Windows x64 silent installer fallback), starts the headless daemon (`lms daemon up`) and loopback server (`lms server start --bind 127.0.0.1 --port 1234`), downloads & loads the chosen GGUF model profile (`qwen/qwen3-vl-4b` compact multimodal default, `qwen/qwen2.5-vl-7b-instruct` + `qwen/qwen3.5-4b`, or a custom slug), registers `mdl-lmstudio-vision` in `custom_ai_models`, updates `custom_ai_routes`, and sets `LOCAL_MODEL_ALLOWED_ORIGINS` in `%LOCALAPPDATA%\Lux-Tax\config\desktop.env`. See [desktop-installer.md](../desktop-installer.md).
 
 **Data classes.** `PUBLIC` < `SYNTHETIC` < `REDACTED_CUSTOMER` < `CUSTOMER_DOCUMENT` (unredacted scans). A route may only call a model cleared for the data it would send; an unknown class on either side permits nothing (fail closed). The admin console exposes the class per model and route.
 
@@ -229,3 +233,4 @@ The worker is documented in [workers](workers.md).
 - [Database](database.md)
 - [Document automation](../document-automation.md)
 - [Dependency security](../dependency-security.md)
+- [Desktop executable & installer](../desktop-installer.md)

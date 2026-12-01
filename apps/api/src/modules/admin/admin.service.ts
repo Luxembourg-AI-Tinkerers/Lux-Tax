@@ -239,7 +239,17 @@ export class AdminService implements OnModuleInit {
 
   async initDatabase(): Promise<void> {
     try {
-      await this.prisma.$executeRawUnsafe(`
+      // Skip DDL when migrations have already created the governance tables so
+      // least-privilege runtime database roles (e.g. desktop `luxtax_app`) never
+      // require CREATE permission on schema `public`.
+      const tableCheck = await this.prisma.$queryRawUnsafe<Array<{ models: string | null; routes: string | null }>>(
+        `SELECT to_regclass('public.custom_ai_models') AS models, to_regclass('public.custom_ai_routes') AS routes;`,
+      );
+      const hasModelsTable = Boolean(tableCheck?.[0]?.models);
+      const hasRoutesTable = Boolean(tableCheck?.[0]?.routes);
+
+      if (!hasModelsTable) {
+        await this.prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS custom_ai_models (
           id VARCHAR(64) PRIMARY KEY,
           display_name VARCHAR(255) NOT NULL,
@@ -259,8 +269,10 @@ export class AdminService implements OnModuleInit {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
       `);
+      }
 
-      await this.prisma.$executeRawUnsafe(`
+      if (!hasRoutesTable) {
+        await this.prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS custom_ai_routes (
           id VARCHAR(64) PRIMARY KEY,
           task_name VARCHAR(128) NOT NULL UNIQUE,
@@ -275,6 +287,7 @@ export class AdminService implements OnModuleInit {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
       `);
+      }
 
       // Seed default routes if empty
       const existingRoutes = await this.prisma.$queryRawUnsafe<any[]>(
@@ -716,10 +729,15 @@ export class AdminService implements OnModuleInit {
       endpointUrl.includes('groq.com') ||
       endpointUrl.includes('mistral.ai') ||
       endpointUrl.includes('localhost') ||
+      endpointUrl.includes('127.0.0.1') ||
       endpointUrl.includes('/v1');
 
-    if (isOpenAiCompatible && !probeUrl.includes('/models') && !probeUrl.includes('/chat/completions')) {
-      probeUrl = `${probeUrl.replace(/\/+$/, '')}/models`;
+    if (isOpenAiCompatible) {
+      if (/\/chat\/completions\/?$/i.test(probeUrl)) {
+        probeUrl = probeUrl.replace(/\/chat\/completions\/?$/i, '/models');
+      } else if (!probeUrl.includes('/models')) {
+        probeUrl = `${probeUrl.replace(/\/+$/, '')}/models`;
+      }
     }
 
     // SSRF gate: every admin-controlled fetch passes the outbound URL policy first.

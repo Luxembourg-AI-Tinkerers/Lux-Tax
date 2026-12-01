@@ -1,0 +1,33 @@
+{
+  "name": "@luxtax/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lux-Tax Windows Desktop Application (Electron shell, embedded PostgreSQL, OCR & LM Studio setup)",
+  "main": "dist/main/index.js",
+  "author": "Lux-Tax",
+  "license": "MIT",
+  "scripts": {
+    "build:main": "tsc -p tsconfig.json",
+    "build:wizard": "tsc -p tsconfig.wizard.json && node scripts/copy-wizard-assets.mjs",
+    "build": "pnpm run build:main && pnpm run build:wizard",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.wizard.json --noEmit",
+    "lint": "echo 'Linting desktop...'",
+    "test": "node ../../.tools/node_modules/tsx/dist/cli.mjs --tsconfig ./tsconfig.json --test test/*.spec.ts",
+    "fetch-vendor": "node scripts/fetch-vendor-binaries.mjs",
+    "stage": "node scripts/stage-bundles.mjs",
+    "smoke-test": "node scripts/smoke-test-staged.mjs",
+    "dev": "pnpm run build && electron .",
+    "dist:win": "pnpm run build && pnpm run stage && electron-builder --win nsis --x64 --config electron-builder.yml",
+    "dist:dir": "pnpm run build && pnpm run stage && electron-builder --win --x64 --dir --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@luxtax/validation": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.9",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.2"
+  }
+}

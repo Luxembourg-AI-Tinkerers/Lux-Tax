@@ -31,7 +31,9 @@ export { MAX_UPLOAD_BYTES } from './upload-guard';
 
 @Injectable()
 export class DocumentsService {
-  private readonly uploadDir = path.resolve(process.cwd(), 'uploads');
+  private readonly uploadDir = process.env.UPLOAD_DIR
+    ? path.resolve(process.env.UPLOAD_DIR)
+    : path.resolve(process.cwd(), 'uploads');
 
   constructor(
     private readonly prisma: PrismaService,

@@ -12,13 +12,35 @@ import type { AuthResponseDto } from '@luxtax/contracts';
  */
 const API_PORT = '3001';
 
-function defaultApiBaseUrl(): string {
-  if (typeof window === 'undefined' || !window.location?.hostname) {
-    return `http://localhost:${API_PORT}`;
-  }
-  return `${window.location.protocol}//${window.location.hostname}:${API_PORT}`;
+interface LuxTaxDesktopBridge {
+  readonly apiBaseUrl?: string;
+  readonly isDesktop?: boolean;
+  readonly appVersion?: string;
+  readonly ocrEnabled?: boolean;
+  readonly lmStudioEnabled?: boolean;
 }
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || defaultApiBaseUrl();
+
+function defaultApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const desktopBridge = (window as { __LUXTAX_DESKTOP__?: LuxTaxDesktopBridge })
+      .__LUXTAX_DESKTOP__;
+    const desktopUrl = desktopBridge?.apiBaseUrl?.trim();
+    if (desktopUrl) {
+      return desktopUrl.replace(/\/+$/, '');
+    }
+    if (window.location?.hostname) {
+      return `${window.location.protocol}//${window.location.hostname}:${API_PORT}`;
+    }
+  }
+  return `http://localhost:${API_PORT}`;
+}
+
+export function resolveApiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  return defaultApiBaseUrl();
+}
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export const ACCESS_TOKEN_KEY = 'luxtax_access_token';
 export const REFRESH_TOKEN_KEY = 'luxtax_refresh_token';

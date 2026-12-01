@@ -1,4 +1,5 @@
 import os from 'node:os';
+import path from 'node:path';
 
 import type { NextConfig } from 'next';
 
@@ -23,9 +24,18 @@ function allowedDevOrigins(): string[] {
   return [...new Set([...lanAddresses, ...configured])];
 }
 
+const isDesktopBuild = process.env.LUXTAX_DESKTOP_BUILD === 'true';
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   allowedDevOrigins: allowedDevOrigins(),
+  ...(isDesktopBuild
+    ? {
+        output: 'standalone',
+        outputFileTracingRoot: path.resolve(__dirname, '../..'),
+        images: { unoptimized: true },
+      }
+    : {}),
   transpilePackages: [
     '@luxtax/contracts',
     '@luxtax/validation',

@@ -95,10 +95,12 @@ async function bootstrap() {
   });
 
   app.useGlobalFilters(new AllExceptionsFilter());
+  app.enableShutdownHooks();
 
   const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3001;
-  await app.listen(port, '0.0.0.0');
-  logger.log(`Luxembourg Tax API service listening on port ${port}`);
+  const host = (process.env.HOST ?? '').trim() || '0.0.0.0';
+  await app.listen(port, host);
+  logger.log(`Luxembourg Tax API service listening on http://${host}:${port}`);
 }
 
 bootstrap();

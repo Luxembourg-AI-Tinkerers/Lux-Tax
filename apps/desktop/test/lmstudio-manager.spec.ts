@@ -1,0 +1,59 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LMSTUDIO_MODEL_PROFILES,
+  parseDownloadProgress,
+  parseLmsModelsJson,
+  resolveProfileModels,
+  validateModelSlug,
+} from '../src/main/lmstudio-manager';
+
+describe('lmstudio-manager', () => {
+  test('validates safe model slugs and rejects shell injection characters', () => {
+    assert.equal(validateModelSlug('qwen/qwen3-vl-4b'), 'qwen/qwen3-vl-4b');
+    assert.equal(validateModelSlug('lmstudio-community/Qwen2.5-VL-7B-Instruct-GGUF@q4_k_m'), 'lmstudio-community/Qwen2.5-VL-7B-Instruct-GGUF@q4_k_m');
+    assert.throws(() => validateModelSlug('qwen/model; rm -rf /'), /Invalid LM Studio model slug/);
+    assert.throws(() => validateModelSlug('qwen/model && calc.exe'), /Invalid LM Studio model slug/);
+    assert.throws(() => validateModelSlug(''), /Invalid LM Studio model slug/);
+  });
+
+  test('resolves built-in compact multimodal and high-accuracy pair profiles', () => {
+    const compact = resolveProfileModels({ profile: 'compact-multimodal' });
+    assert.equal(compact.visionSlug, LMSTUDIO_MODEL_PROFILES['compact-multimodal'].visionSlug);
+    assert.equal(compact.textSlug, undefined);
+
+    const pair = resolveProfileModels({ profile: 'high-accuracy-pair' });
+    assert.ok(pair.visionSlug);
+    assert.ok(pair.textSlug);
+
+    const custom = resolveProfileModels({ profile: 'custom', customVisionSlug: 'org/my-vlm@q4_k_m' });
+    assert.equal(custom.visionSlug, 'org/my-vlm@q4_k_m');
+  });
+
+  test('parses download percentage from lms get output lines', () => {
+    assert.equal(parseDownloadProgress('Downloading 42.5% (1.2 GB / 2.8 GB)'), 43);
+    assert.equal(parseDownloadProgress('100% Complete'), 100);
+    assert.equal(parseDownloadProgress('Resolving model manifest...'), null);
+  });
+
+  test('parses lms ls --llm --json output robustly', () => {
+    const json = JSON.stringify([
+      {
+        modelKey: 'qwen/qwen3-vl-4b',
+        displayName: 'Qwen3-VL-4B',
+        vision: true,
+        sizeBytes: 3100000000,
+      },
+      {
+        modelKey: 'qwen/qwen3.5-4b',
+        displayName: 'Qwen3.5-4B',
+        vision: false,
+        sizeBytes: 2700000000,
+      },
+    ]);
+    const parsed = parseLmsModelsJson(json);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].modelKey, 'qwen/qwen3-vl-4b');
+    assert.equal(parsed[0].vision, true);
+  });
+});

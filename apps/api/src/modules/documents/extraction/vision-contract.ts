@@ -275,3 +275,52 @@ export function resolveVisionChain(
 
   return ordered;
 }
+
+/**
+ * Normalizes an OpenAI-compatible base URL (such as LM Studio's
+ * `http://127.0.0.1:1234/v1`) to its `/chat/completions` endpoint while leaving
+ * full completion URLs or custom endpoints untouched.
+ */
+export function resolveChatCompletionsUrl(endpointUrl: string): string {
+  const trimmed = endpointUrl.trim().replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
+  if (/\/v1$/i.test(trimmed)) return `${trimmed}/chat/completions`;
+  return trimmed;
+}
+
+/**
+ * Structured output schema accepted by LM Studio and OpenAI-compatible servers.
+ * LM Studio rejects `{ type: 'json_object' }` in favour of `json_schema`, and
+ * grammar-constrained sampling yields cleaner JSON from 3B–7B local models.
+ */
+export const VISION_EXTRACTION_JSON_SCHEMA = {
+  type: 'json_schema' as const,
+  json_schema: {
+    name: 'luxtax_document_extraction',
+    strict: true,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['documentType', 'confidence', 'snippet', 'fields'],
+      properties: {
+        documentType: { type: 'string' },
+        confidence: { type: 'number' },
+        snippet: { type: 'string' },
+        fields: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['name', 'value', 'confidence', 'snippet'],
+            properties: {
+              name: { type: 'string' },
+              value: { type: 'string' },
+              confidence: { type: 'number' },
+              snippet: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
+};

@@ -94,6 +94,17 @@ const MODEL_PRESETS: readonly ModelPreset[] = [
     description: 'Ultra-low latency inference (300+ tok/s) for interactive questionnaire suggestions',
   },
   {
+    name: 'Local LM Studio (Vision & Text)',
+    displayName: 'LM Studio Local Vision (Qwen3-VL-4B)',
+    providerType: 'LOCAL',
+    modelIdentifier: 'luxtax-vision',
+    endpointUrl: 'http://127.0.0.1:1234/v1',
+    capabilities: ['TEXT', 'VISION'],
+    permittedDataClass: 'CUSTOMER_DOCUMENT',
+    hostingRegion: 'EU_LOCAL',
+    description: 'Local offline vision & document extraction via LM Studio OpenAI-compatible server on 127.0.0.1:1234',
+  },
+  {
     name: 'Local Ollama / vLLM',
     displayName: 'Local Self-Hosted Ollama',
     providerType: 'LOCAL',

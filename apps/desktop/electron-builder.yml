@@ -1,0 +1,50 @@
+appId: lu.luxtax.desktop
+productName: Lux-Tax
+copyright: Copyright © 2026 Lux-Tax
+directories:
+  output: release
+  buildResources: assets
+asar: true
+compression: maximum
+files:
+  - dist/**/*
+  - package.json
+  - "!node_modules/**/*"
+  - from: .staged/desktop-node-modules
+    to: node_modules
+    filter:
+      - "**/*"
+extraResources:
+  - from: .staged/api
+    to: api
+  - from: .staged/web
+    to: web
+  - from: .staged/postgres
+    to: postgres
+  - from: .staged/tesseract
+    to: tesseract
+  - from: .staged/assets
+    to: assets
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: assets/icon.ico
+  artifactName: Lux-Tax-${version}-${arch}.${ext}
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Lux-Tax
+  runAfterFinish: true
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  installerHeaderIcon: assets/icon.ico
+  artifactName: Lux-Tax-Setup-${version}.${ext}
+  include: installer/custom-nsis.nsh
+  deleteAppDataOnUninstall: false
