@@ -163,9 +163,11 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
           port: setupState.lmStudioPort,
           autoStart: setupState.lmStudioAutoStart,
           visionModelKey: setupState.lmStudioVisionModelKey,
-          visionIdentifier: storedEnv.LMSTUDIO_VISION_IDENTIFIER || 'luxtax-vision',
+          visionIdentifier:
+            storedEnv.LMSTUDIO_VISION_IDENTIFIER || setupState.lmStudioVisionModelKey || 'luxtax-vision',
           textModelKey: setupState.lmStudioTextModelKey,
-          textIdentifier: storedEnv.LMSTUDIO_TEXT_IDENTIFIER || 'luxtax-text',
+          textIdentifier:
+            storedEnv.LMSTUDIO_TEXT_IDENTIFIER || setupState.lmStudioTextModelKey || 'luxtax-text',
         }
       : { enabled: false, port: setupState.lmStudioPort, autoStart: false },
   });

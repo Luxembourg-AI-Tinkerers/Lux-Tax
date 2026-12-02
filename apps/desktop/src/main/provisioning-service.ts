@@ -458,12 +458,22 @@ export async function runInitialProvisioning(
       lmStudioOutcome = await deps.setupLmStudio(submission.lmStudio, (message, percent) => {
         emit({ stepId: 'lmstudio', status: 'running', message, percent });
       });
-      emit({
-        stepId: 'lmstudio',
-        status: 'done',
-        message: `LM Studio ready at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}).`,
-        percent: 100,
-      });
+      if (lmStudioOutcome.warning) {
+        lmStudioWarning = lmStudioOutcome.warning;
+        emit({
+          stepId: 'lmstudio',
+          status: 'warning',
+          message: `LM Studio configured at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}) — on-demand loading active.`,
+          percent: 100,
+        });
+      } else {
+        emit({
+          stepId: 'lmstudio',
+          status: 'done',
+          message: `LM Studio ready at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}).`,
+          percent: 100,
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (submission.lmStudio.continueOnError) {
@@ -721,12 +731,22 @@ export async function runUpgradeOrReconfigure(
       lmStudioOutcome = await deps.setupLmStudio(submission.lmStudio, (message, percent) => {
         emit({ stepId: 'lmstudio', status: 'running', message, percent });
       });
-      emit({
-        stepId: 'lmstudio',
-        status: 'done',
-        message: `LM Studio ready at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}).`,
-        percent: 100,
-      });
+      if (lmStudioOutcome.warning) {
+        lmStudioWarning = lmStudioOutcome.warning;
+        emit({
+          stepId: 'lmstudio',
+          status: 'warning',
+          message: `LM Studio configured at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}) — on-demand loading active.`,
+          percent: 100,
+        });
+      } else {
+        emit({
+          stepId: 'lmstudio',
+          status: 'done',
+          message: `LM Studio ready at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}).`,
+          percent: 100,
+        });
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (submission.lmStudio.continueOnError) {

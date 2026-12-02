@@ -62,6 +62,7 @@ export interface LmStudioSetupOutcome {
   readonly textModelKey?: string;
   readonly textIdentifier?: string;
   readonly textDisplayName?: string;
+  readonly warning?: string;
 }
 
 export interface LmStudioLocalModelInfo {
@@ -265,8 +266,11 @@ function runStreaming(
     });
     child.once('close', (code) => {
       clearTimeout(timer);
-      const errorLines = tailLines.filter((l) => /\berror:/i.test(l));
-      const summary = errorLines.length > 0 ? errorLines.join('\n') : tailLines.slice(-5).join('\n');
+      const meaningfulLines = tailLines.filter(
+        (l) => !/^(?:Loading|Downloading)\s+.+\b\d{1,3}%\b/i.test(l),
+      );
+      const source = meaningfulLines.length > 0 ? meaningfulLines : tailLines;
+      const summary = source.slice(-6).join(' | ');
       resolve({ code: code ?? 1, tail: summary });
     });
   });
@@ -295,16 +299,110 @@ export interface LmStudioLoadedInstanceInfo {
   readonly identifier: string;
 }
 
+export interface LmsLoadArgsOptions {
+  readonly ttlSeconds?: number;
+  readonly contextLength?: number;
+  readonly parallel?: number;
+  readonly gpu?: 'off' | 'max' | number;
+}
+
+export interface LmsLoadFallbackPlan {
+  readonly label: string;
+  readonly args: readonly string[];
+}
+
 export function buildLmsLoadArgs(
   modelKey: string,
   identifier: string,
-  ttlSeconds = 1800,
+  ttlOrOptions: number | LmsLoadArgsOptions = 1800,
 ): readonly string[] {
+  const opts: LmsLoadArgsOptions =
+    typeof ttlOrOptions === 'number' ? { ttlSeconds: ttlOrOptions } : ttlOrOptions;
+  const ttlSeconds = opts.ttlSeconds ?? 1800;
+  const contextLength = opts.contextLength ?? 4096;
+  const parallel = opts.parallel ?? 1;
+
   // Never pass `--auto`: LM Studio rejects it on non-Bionic backends
   // ("Error: This option is only available when using Bionic.").
-  // Without `--auto`, LM Studio automatically selects optimal GPU offload
-  // and default context length across standard llama.cpp / Vulkan / CUDA backends.
-  return ['load', modelKey, '--identifier', identifier, '--ttl', String(ttlSeconds), '--yes'];
+  // Use single-user desktop memory bounds (`-c 4096 --parallel 1`) instead of
+  // LM Studio's default `parallel=4` so 8B vision models fit on 8-16 GB machines.
+  const args = [
+    'load',
+    modelKey,
+    '--identifier',
+    identifier,
+    '--context-length',
+    String(contextLength),
+    '--parallel',
+    String(parallel),
+    '--ttl',
+    String(ttlSeconds),
+  ];
+  if (opts.gpu !== undefined) {
+    args.push('--gpu', String(opts.gpu));
+  }
+  args.push('--yes');
+  return args;
+}
+
+export function buildLmsLoadFallbackPlans(
+  modelKey: string,
+  identifier: string,
+): readonly LmsLoadFallbackPlan[] {
+  return [
+    {
+      label: 'default GPU offload (4k context, parallel 1)',
+      args: buildLmsLoadArgs(modelKey, identifier, { contextLength: 4096, parallel: 1, ttlSeconds: 1800 }),
+    },
+    {
+      label: '50% GPU offload (4k context, parallel 1)',
+      args: buildLmsLoadArgs(modelKey, identifier, { gpu: 0.5, contextLength: 4096, parallel: 1, ttlSeconds: 1800 }),
+    },
+    {
+      label: 'CPU-only safe mode (4k context, parallel 1)',
+      args: buildLmsLoadArgs(modelKey, identifier, { gpu: 'off', contextLength: 4096, parallel: 1, ttlSeconds: 1800 }),
+    },
+  ];
+}
+
+export async function ensureGgufRuntime(
+  lmsPath: string,
+  onProgress: LmStudioProgressCallback,
+  forceUpdate = false,
+): Promise<void> {
+  const lsRes = await runExec(lmsPath, ['runtime', 'ls'], 20_000);
+  const hasSelectedGguf =
+    lsRes.code === 0 &&
+    lsRes.stdout
+      .split(/\r?\n/)
+      .some((line) => /GGUF/i.test(line) && /(?:✓|selected|yes|\*)/i.test(line));
+
+  if (!hasSelectedGguf) {
+    onProgress('Installing LM Studio llama.cpp GGUF inference runtime...');
+    await runStreaming(
+      lmsPath,
+      ['runtime', 'get', 'llama.cpp', '--yes'],
+      (line) => {
+        const pct = parseDownloadProgress(line);
+        onProgress(`Installing runtime: ${line.slice(0, 100)}`, pct ?? undefined);
+      },
+      5 * 60_000,
+    ).catch(() => {});
+    return;
+  }
+
+  if (forceUpdate) {
+    onProgress('Updating LM Studio llama.cpp runtime for Qwen3-VL / Qwen3.5 support...');
+    await runStreaming(
+      lmsPath,
+      ['runtime', 'update', 'llama.cpp', '--yes'],
+      (line) => {
+        const pct = parseDownloadProgress(line);
+        onProgress(`Updating runtime: ${line.slice(0, 100)}`, pct ?? undefined);
+      },
+      5 * 60_000,
+    ).catch(() => {});
+  }
 }
 
 export function parseLmsLoadedInstancesJson(
@@ -510,13 +608,85 @@ function findMatchingDownloadedModel(
   );
 }
 
+interface EnsureModelOutcome {
+  readonly modelKey: string;
+  readonly identifier: string;
+  readonly loaded: boolean;
+  readonly loadWarning?: string;
+}
+
+async function tryLoadModelWithFallbacks(
+  lmsPath: string,
+  modelKey: string,
+  identifier: string,
+  onProgress: LmStudioProgressCallback,
+  allowRuntimeUpdate: boolean,
+): Promise<{ loaded: boolean; lastError?: string }> {
+  const plans = buildLmsLoadFallbackPlans(modelKey, identifier);
+  let lastError = '';
+  let triedRuntimeUpdate = !allowRuntimeUpdate;
+  let clearedOtherModels = false;
+
+  for (let i = 0; i < plans.length; i += 1) {
+    const plan = plans[i];
+    onProgress(`Loading ${modelKey} (${plan.label})...`, 0);
+    const loadRes = await runStreaming(
+      lmsPath,
+      plan.args,
+      (line) => {
+        const pct = parseDownloadProgress(line);
+        onProgress(`Loading ${modelKey}: ${line.slice(0, 100)}`, pct ?? undefined);
+      },
+      180_000,
+    );
+    if (loadRes.code === 0 || /already loaded|already in use|already exists/i.test(loadRes.tail)) {
+      return { loaded: true };
+    }
+    lastError = stripAnsi(loadRes.tail).trim() || `lms load exited with code ${loadRes.code}`;
+
+    // If first attempt failed, update llama.cpp runtime once and retry Tier 1.
+    if (i === 0 && !triedRuntimeUpdate) {
+      triedRuntimeUpdate = true;
+      await ensureGgufRuntime(lmsPath, onProgress, true);
+      onProgress(`Retrying ${modelKey} after runtime check...`, 0);
+      const retryRes = await runStreaming(
+        lmsPath,
+        plan.args,
+        (line) => {
+          const pct = parseDownloadProgress(line);
+          onProgress(`Loading ${modelKey}: ${line.slice(0, 100)}`, pct ?? undefined);
+        },
+        180_000,
+      );
+      if (retryRes.code === 0 || /already loaded|already in use|already exists/i.test(retryRes.tail)) {
+        return { loaded: true };
+      }
+      lastError = stripAnsi(retryRes.tail).trim() || lastError;
+    }
+
+    // Free VRAM/RAM held by any other loaded model before trying reduced GPU / CPU tiers.
+    if (!clearedOtherModels) {
+      clearedOtherModels = true;
+      const loaded = await listLoadedInstances(lmsPath);
+      for (const inst of loaded) {
+        if (inst.identifier !== identifier) {
+          onProgress(`Unloading "${inst.identifier}" to free memory for ${modelKey}...`);
+          await runExec(lmsPath, ['unload', inst.identifier], 30_000).catch(() => {});
+        }
+      }
+    }
+  }
+
+  return { loaded: false, lastError };
+}
+
 async function ensureModelDownloadedAndLoaded(
   lmsPath: string,
   slug: string,
-  identifier: string,
   requireVision: boolean,
   onProgress: LmStudioProgressCallback,
-): Promise<string> {
+  shouldPreload: boolean,
+): Promise<EnsureModelOutcome> {
   const safeSlug = validateModelSlug(slug);
   let downloaded = await listDownloadedModels(lmsPath);
   let matched = findMatchingDownloadedModel(downloaded, safeSlug, requireVision);
@@ -541,32 +711,41 @@ async function ensureModelDownloadedAndLoaded(
     onProgress(`Model ${matched.modelKey} already downloaded locally.`, 100);
   }
 
+  // Use the real LM Studio modelKey as identifier so LM Studio's automatic
+  // Just-In-Time (JIT) loader works reliably after TTL expiry or restarts.
   const modelKey = matched?.modelKey ?? safeSlug.split('@')[0];
-  const loadedInstances = await listLoadedInstances(lmsPath);
-  const existingForId = loadedInstances.find((inst) => inst.identifier === identifier);
-  if (existingForId) {
-    if (existingForId.modelKey.toLowerCase() === modelKey.toLowerCase()) {
-      onProgress(`Model ${modelKey} is already loaded as "${identifier}".`, 100);
-      return modelKey;
-    }
-    onProgress(`Unloading previous "${identifier}" (${existingForId.modelKey})...`);
-    await runExec(lmsPath, ['unload', identifier], 30_000).catch(() => {});
+  const identifier = modelKey;
+
+  if (!shouldPreload) {
+    onProgress(`Model ${modelKey} downloaded and registered for on-demand loading.`, 100);
+    return { modelKey, identifier, loaded: false };
   }
 
-  onProgress(`Loading ${modelKey} as "${identifier}"...`, 0);
-  const loadRes = await runStreaming(
-    lmsPath,
-    buildLmsLoadArgs(modelKey, identifier, 1800),
-    (line) => {
-      const pct = parseDownloadProgress(line);
-      onProgress(`Loading ${modelKey}: ${line.slice(0, 100)}`, pct ?? undefined);
-    },
-    180_000,
+  const loadedInstances = await listLoadedInstances(lmsPath);
+  const alreadyLoaded = loadedInstances.find(
+    (inst) =>
+      inst.identifier.toLowerCase() === identifier.toLowerCase() ||
+      inst.modelKey.toLowerCase() === modelKey.toLowerCase(),
   );
-  if (loadRes.code !== 0 && !/already loaded|already in use|already exists/i.test(loadRes.tail)) {
-    throw new Error(`Failed to load model ${modelKey}: ${stripAnsi(loadRes.tail).trim()}`);
+  if (alreadyLoaded) {
+    onProgress(`Model ${modelKey} is already loaded in memory.`, 100);
+    return { modelKey, identifier: alreadyLoaded.identifier, loaded: true };
   }
-  return modelKey;
+
+  const loadAttempt = await tryLoadModelWithFallbacks(lmsPath, modelKey, identifier, onProgress, true);
+  if (loadAttempt.loaded) {
+    return { modelKey, identifier, loaded: true };
+  }
+
+  // Model IS downloaded on disk — keep LM Studio configured for JIT on-demand
+  // loading instead of discarding the entire integration and 3-9 GB download.
+  const detail = loadAttempt.lastError ? ` (${loadAttempt.lastError})` : '';
+  return {
+    modelKey,
+    identifier,
+    loaded: false,
+    loadWarning: `Model ${modelKey} is downloaded and wired into Lux-Tax, but eager pre-loading did not succeed on this PC${detail}. LM Studio will load it on demand, or you can switch to Compact Multimodal (~3.3 GB) / adjust GPU offload in LM Studio.`,
+  };
 }
 
 export async function setupLmStudioIntegration(
@@ -581,26 +760,27 @@ export async function setupLmStudioIntegration(
 
   const lmsPath = await installLmStudio(onProgress);
   await ensureDaemonAndServer(lmsPath, request.port, onProgress);
+  await ensureGgufRuntime(lmsPath, onProgress, false);
 
-  const visionIdentifier = 'luxtax-vision';
-  const visionModelKey = await ensureModelDownloadedAndLoaded(
+  const visionRes = await ensureModelDownloadedAndLoaded(
     lmsPath,
     models.visionSlug,
-    visionIdentifier,
     true,
     onProgress,
+    true,
   );
 
-  let textModelKey: string | undefined;
-  let textIdentifier: string | undefined;
+  let textRes: EnsureModelOutcome | undefined;
   if (models.textSlug) {
-    textIdentifier = 'luxtax-text';
-    textModelKey = await ensureModelDownloadedAndLoaded(
+    // Download the companion text model and register it for LM Studio JIT
+    // on-demand loading so we do not require 10+ GB VRAM to hold both 8B + 4B
+    // models simultaneously during setup.
+    textRes = await ensureModelDownloadedAndLoaded(
       lmsPath,
       models.textSlug,
-      textIdentifier,
       false,
       onProgress,
+      false,
     );
   }
 
@@ -609,16 +789,19 @@ export async function setupLmStudioIntegration(
     throw new Error(`LM Studio server probe failed on http://127.0.0.1:${request.port}/v1/models`);
   }
 
+  const warnings = [visionRes.loadWarning, textRes?.loadWarning].filter(Boolean);
+
   return {
     ready: true,
     endpointUrl: `http://127.0.0.1:${request.port}/v1`,
     port: request.port,
-    visionModelKey,
-    visionIdentifier,
+    visionModelKey: visionRes.modelKey,
+    visionIdentifier: visionRes.identifier,
     visionDisplayName: models.visionDisplayName,
-    textModelKey,
-    textIdentifier,
+    textModelKey: textRes?.modelKey,
+    textIdentifier: textRes?.identifier,
     textDisplayName: models.textDisplayName,
+    warning: warnings.length > 0 ? warnings.join(' ') : undefined,
   };
 }
 
@@ -634,18 +817,8 @@ export async function startLmStudioBackground(params: {
   try {
     await ensureDaemonAndServer(lmsPath, params.port, () => {});
     if (params.visionModelKey) {
-      await runExec(
-        lmsPath,
-        buildLmsLoadArgs(params.visionModelKey, params.visionIdentifier ?? 'luxtax-vision', 1800),
-        120_000,
-      );
-    }
-    if (params.textModelKey) {
-      await runExec(
-        lmsPath,
-        buildLmsLoadArgs(params.textModelKey, params.textIdentifier ?? 'luxtax-text', 1800),
-        120_000,
-      );
+      const id = params.visionIdentifier || params.visionModelKey;
+      await tryLoadModelWithFallbacks(lmsPath, params.visionModelKey, id, () => {}, false);
     }
     return true;
   } catch {

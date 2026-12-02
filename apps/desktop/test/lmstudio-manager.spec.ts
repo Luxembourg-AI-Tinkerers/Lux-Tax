@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LMSTUDIO_MODEL_PROFILES,
   buildLmsLoadArgs,
+  buildLmsLoadFallbackPlans,
   parseDownloadProgress,
   parseLmsLoadedInstancesJson,
   parseLmsModelsJson,
@@ -68,18 +69,31 @@ describe('lmstudio-manager', () => {
     assert.equal(parsed[0].vision, true);
   });
 
-  test('buildLmsLoadArgs omits Bionic-only --auto flag (regression)', () => {
-    const args = buildLmsLoadArgs('qwen/qwen3-vl-8b', 'luxtax-vision', 1800);
+  test('buildLmsLoadArgs omits Bionic-only --auto flag and applies single-user desktop memory bounds', () => {
+    const args = buildLmsLoadArgs('qwen/qwen3-vl-8b', 'qwen/qwen3-vl-8b', 1800);
     assert.equal(args.includes('--auto'), false, 'must NOT pass Bionic-only --auto flag to lms load');
     assert.deepEqual(args, [
       'load',
       'qwen/qwen3-vl-8b',
       '--identifier',
-      'luxtax-vision',
+      'qwen/qwen3-vl-8b',
+      '--context-length',
+      '4096',
+      '--parallel',
+      '1',
       '--ttl',
       '1800',
       '--yes',
     ]);
+
+    const plans = buildLmsLoadFallbackPlans('qwen/qwen3-vl-8b', 'qwen/qwen3-vl-8b');
+    assert.equal(plans.length, 3);
+    assert.equal(plans[0].args.includes('--gpu'), false);
+    assert.ok(plans[1].args.includes('--gpu') && plans[1].args.includes('0.5'));
+    assert.ok(plans[2].args.includes('--gpu') && plans[2].args.includes('off'));
+    for (const plan of plans) {
+      assert.equal(plan.args.includes('--auto'), false);
+    }
   });
 
   test('parses lms ps --json loaded instances robustly', () => {
