@@ -74,6 +74,17 @@ All **94** open GitHub Dependabot alerts (`#75`, `#78–#92`, `#94–#171`; 2 cr
 
 Also updated `.github/dependabot.yml` to replace the empty `package-ecosystem: ""` placeholder with valid `npm` workspace + `.tools` update entries.
 
+## 2c. Resolved on 2026-12-02 (newly disclosed `tar`, `ws`, `terser`, `node-forge` wave)
+
+All **23** open GitHub Dependabot alerts (`#172–#194`; 20 high, 2 moderate, 1 low — all build/dev tooling in `apps/mobile` and `apps/desktop` `electron-builder`, none shipped in production runtime) are cleared:
+
+| Package | Where | Resolution | Advisories cleared |
+|---|---|---|---|
+| `tar` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<8.0.2` (`6.2.1`, `7.5.22`) → **`8.0.5`** (added to `minimumReleaseAgeExclude`; CJS `extract`/`create`/`x`/`c` verified via `app-builder-lib`) | 18 alerts (`#177–#194`: 17 high, 1 medium; `CVE-2026-140234`–`CVE-2026-140252`) |
+| `ws` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `6.2.6` → **`6.2.7`**, `7.5.13` → **`7.5.14`**, `8.22.2` → **`8.23.1`** | 3 high (`#172–#174`: `GHSA-37g9-w4hg-h9qr` / `CVE-2026-140009`) |
+| `terser` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<5.51.3` (`5.51.2`) → **`5.51.4`** | 1 medium (`#175`: `GHSA-6jpm-p5cq-9q44` / `CVE-2026-140012`) |
+| `node-forge` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<=1.4.3` (`1.4.3`) → **`1.4.4`** | 1 low (`#176`: `GHSA-w73w-hhm4-q25p` / `CVE-2026-140099`) |
+
 ## 3. Re-checking
 
 ```powershell
