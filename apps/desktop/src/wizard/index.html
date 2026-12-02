@@ -17,18 +17,18 @@
           <div class="brand-mark" aria-hidden="true">LT</div>
           <div>
             <h1>Luxembourg Personal Tax Workspace</h1>
-            <p class="subtitle">Local Desktop Setup &amp; Database Provisioning</p>
+            <p class="subtitle" id="wizard-subtitle">Local Desktop Setup &amp; Database Provisioning</p>
           </div>
         </div>
-        <span class="version-pill" id="app-version">v0.2.7</span>
+        <span class="version-pill" id="app-version">v0.2.8</span>
       </header>
 
-      <nav class="stepper" aria-label="Setup progress">
-        <div class="step-pill active" data-step-pill="1"><span>1</span> Account Type</div>
-        <div class="step-pill" data-step-pill="2"><span>2</span> Details &amp; Tax Profile</div>
-        <div class="step-pill" data-step-pill="3"><span>3</span> LAN, OCR &amp; AI</div>
-        <div class="step-pill" data-step-pill="4"><span>4</span> Provisioning</div>
-        <div class="step-pill" data-step-pill="5"><span>5</span> Ready</div>
+      <nav class="stepper" id="wizard-stepper" aria-label="Setup progress">
+        <div class="step-pill active" data-step-pill="1"><span data-step-num>1</span> <em data-step-label>Account Type</em></div>
+        <div class="step-pill" data-step-pill="2"><span data-step-num>2</span> <em data-step-label>Details &amp; Tax Profile</em></div>
+        <div class="step-pill" data-step-pill="3"><span data-step-num>3</span> <em data-step-label>LAN, OCR &amp; AI</em></div>
+        <div class="step-pill" data-step-pill="4"><span data-step-num>4</span> <em data-step-label>Provisioning</em></div>
+        <div class="step-pill" data-step-pill="5"><span data-step-num>5</span> <em data-step-label>Ready</em></div>
       </nav>
 
       <main class="card">
@@ -36,7 +36,21 @@
 
         <!-- STEP 1: Account Type -->
         <section class="step-panel" data-step="1">
-          <h2>Choose your account setup</h2>
+          <div id="add-account-banner" class="update-banner hidden">
+            <div class="update-banner-head">
+              <div>
+                <span class="badge badge-emerald">Existing Data Preserved</span>
+                <strong>Adding an additional account</strong>
+              </div>
+              <button type="button" class="btn btn-ghost" id="btn-back-to-update">&larr; Back to Update Mode</button>
+            </div>
+            <p>
+              Your existing accounts, passwords, households, documents, and local PostgreSQL
+              database will remain intact. Use a new email address below to create another account.
+            </p>
+          </div>
+
+          <h2 id="step1-heading">Choose your account setup</h2>
           <p class="lead">
             Lux-Tax initializes a private, loopback-only PostgreSQL database on your computer and
             pre-seeds your verified account(s) automatically.
@@ -215,8 +229,23 @@
 
         <!-- STEP 3: Local Network, OCR & LM Studio Integration -->
         <section class="step-panel hidden" data-step="3">
-          <h2>Local Network, OCR &amp; LM Studio AI</h2>
-          <p class="lead">
+          <div id="existing-install-banner" class="update-banner hidden">
+            <div class="update-banner-head">
+              <div>
+                <span class="badge badge-emerald">Existing Installation Detected</span>
+                <strong id="existing-install-version">Updating in place</strong>
+              </div>
+              <button type="button" class="btn btn-ghost" id="btn-switch-add-account">+ Add Another Account</button>
+            </div>
+            <p id="existing-install-desc">
+              All existing accounts, passwords, households, uploaded documents, and tax returns in
+              your local PostgreSQL database will be preserved. Nothing will be flushed.
+            </p>
+            <div class="chip-row" id="existing-install-chips"></div>
+          </div>
+
+          <h2 id="step3-heading">Local Network, OCR &amp; LM Studio AI</h2>
+          <p class="lead" id="step3-lead">
             Native PDF certificates always extract offline with zero AI required. Configure optional
             offline OCR, local network (LAN) thin-client access, or LM Studio vision models without
             sending your tax documents to the cloud.
@@ -323,7 +352,12 @@
           </div>
 
           <div class="actions">
-            <button type="button" class="btn btn-secondary" id="btn-step3-back">&larr; Back</button>
+            <div class="actions-group">
+              <button type="button" class="btn btn-secondary" id="btn-step3-back">&larr; Back</button>
+              <button type="button" class="btn btn-secondary hidden" id="btn-skip-update">
+                Skip &amp; Open Workspace
+              </button>
+            </div>
             <button type="button" class="btn btn-primary" id="btn-start-setup">
               Initialize &amp; Set Up Lux-Tax &rarr;
             </button>
@@ -332,21 +366,21 @@
 
         <!-- STEP 4: Provisioning Progress -->
         <section class="step-panel hidden" data-step="4">
-          <h2>Setting up your local tax environment</h2>
-          <p class="lead">
+          <h2 id="step4-heading">Setting up your local tax environment</h2>
+          <p class="lead" id="step4-lead">
             Initializing embedded PostgreSQL, running migrations, seeding your account(s), and
             configuring selected integrations...
           </p>
 
           <ul class="progress-list" id="progress-list">
-            <li data-progress-step="directories"><span class="dot"></span><div><strong>Local Directories &amp; ACL</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="secrets"><span class="dot"></span><div><strong>Cryptographic Secrets &amp; Ports</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="postgres"><span class="dot"></span><div><strong>Embedded PostgreSQL Cluster</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="migrations"><span class="dot"></span><div><strong>Database Schema Migrations</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="lmstudio"><span class="dot"></span><div><strong>LM Studio &amp; Required Models</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="seed"><span class="dot"></span><div><strong>Seed Accounts, Household &amp; Routes</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="config"><span class="dot"></span><div><strong>Protected Desktop Configuration</strong><small>Waiting...</small></div></li>
-            <li data-progress-step="launch"><span class="dot"></span><div><strong>Start Local API &amp; Tax Workspace</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="directories"><span class="dot"></span><div><strong data-step-title>Local Directories &amp; ACL</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="secrets"><span class="dot"></span><div><strong data-step-title>Cryptographic Secrets &amp; Ports</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="postgres"><span class="dot"></span><div><strong data-step-title>Embedded PostgreSQL Cluster</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="migrations"><span class="dot"></span><div><strong data-step-title>Database Schema Migrations</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="lmstudio"><span class="dot"></span><div><strong data-step-title>LM Studio &amp; Required Models</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="seed"><span class="dot"></span><div><strong data-step-title>Seed Accounts, Household &amp; Routes</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="config"><span class="dot"></span><div><strong data-step-title>Protected Desktop Configuration</strong><small>Waiting...</small></div></li>
+            <li data-progress-step="launch"><span class="dot"></span><div><strong data-step-title>Start Local API &amp; Tax Workspace</strong><small>Waiting...</small></div></li>
           </ul>
 
           <div id="download-bar-wrap" class="download-bar-wrap hidden">
@@ -373,15 +407,15 @@
           <div class="success-banner">
             <div class="success-icon" aria-hidden="true">&#10003;</div>
             <div>
-              <h2>Lux-Tax is ready!</h2>
-              <p>Your local database is initialized, migrated, and seeded with your account details.</p>
+              <h2 id="step5-heading">Lux-Tax is ready!</h2>
+              <p id="step5-lead">Your local database is initialized, migrated, and seeded with your account details.</p>
             </div>
           </div>
 
           <div id="summary-warning" class="alert alert-warning hidden"></div>
 
           <div class="summary-box">
-            <h3>Provisioned Accounts</h3>
+            <h3 id="summary-accounts-title">Provisioned Accounts</h3>
             <ul id="summary-accounts" class="summary-list"></ul>
           </div>
 

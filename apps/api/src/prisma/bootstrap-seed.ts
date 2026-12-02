@@ -496,6 +496,13 @@ async function seedAiGovernance(
   return true;
 }
 
+export async function syncAiGovernanceRoutes(
+  prisma: PrismaClient,
+  lmStudio?: BootstrapSeedPayload['lmStudio'],
+): Promise<boolean> {
+  return seedAiGovernance(prisma, lmStudio);
+}
+
 export async function executeBootstrapSeed(
   prisma: PrismaClient,
   rawPayload: BootstrapSeedPayload,

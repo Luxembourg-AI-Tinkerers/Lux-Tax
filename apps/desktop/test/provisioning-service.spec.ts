@@ -4,11 +4,14 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  detectExistingInstallation,
   runInitialProvisioning,
+  runUpgradeOrReconfigure,
   type ProvisioningDeps,
   type ProvisioningProgressEvent,
   type SetupWizardSubmission,
 } from '../src/main/provisioning-service';
+import { readDesktopEnvFile } from '../src/main/config-store';
 import { resolveDesktopPaths } from '../src/main/paths';
 
 describe('provisioning-service', () => {
@@ -381,6 +384,205 @@ describe('provisioning-service', () => {
       assert.equal(observedReusePort, 55432, 'must reuse live running Postgres port 55432 on retry');
       assert.equal(retryAdminPassword, firstAdminPassword, 'retry must reuse exact same adminDbPassword');
       assert.equal(outcome.setupState.ports.pg, 55432);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('detects existing installation and updates in place without flushing pgdata, secrets, or user accounts', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'luxtax-prov-upgrade-'));
+    const paths = resolveDesktopPaths({
+      isPackaged: false,
+      resourcesDir: path.join(tempRoot, 'resources'),
+      userDataRoot: path.join(tempRoot, 'data'),
+    });
+    fs.mkdirSync(path.join(paths.postgresDir, 'bin'), { recursive: true });
+    fs.mkdirSync(paths.tesseractDir, { recursive: true });
+    fs.writeFileSync(path.join(paths.tesseractDir, 'tesseract.exe'), '');
+    fs.mkdirSync(path.join(paths.tesseractDir, 'tessdata'), { recursive: true });
+
+    const calls: string[] = [];
+    let syncedLmStudioEndpoint: string | undefined;
+
+    const deps: ProvisioningDeps = {
+      restrictAcl: async () => {
+        calls.push('restrictAcl');
+      },
+      allocatePorts: async (preferred) => ({
+        pgPort: preferred?.pgPort ?? 55432,
+        apiPort: preferred?.apiPort ?? 13001,
+        webPort: preferred?.webPort ?? 13000,
+        webInternalPort: preferred?.webInternalPort ?? 13002,
+      }),
+      stopPostgres: async () => {
+        calls.push('stopPostgres');
+      },
+      initPostgres: async (params) => {
+        calls.push('initPostgres');
+        fs.mkdirSync(params.pgDataDir, { recursive: true });
+        fs.writeFileSync(path.join(params.pgDataDir, 'PG_VERSION'), '18\n', 'utf8');
+      },
+      startPostgres: async () => {
+        calls.push('startPostgres');
+      },
+      ensureDatabase: async () => {
+        calls.push('ensureDatabase');
+      },
+      runMigrations: async () => {
+        calls.push('runMigrations');
+        return { applied: ['20261202000000_new_migration'], skipped: ['20261108000000_init'], total: 24 };
+      },
+      setupLmStudio: async (req) => {
+        calls.push('setupLmStudio');
+        return {
+          ready: true,
+          endpointUrl: `http://127.0.0.1:${req.port}/v1`,
+          port: req.port,
+          visionModelKey: 'qwen/qwen3-vl-8b',
+          visionIdentifier: 'luxtax-vision',
+          visionDisplayName: 'LM Studio Local Vision (Qwen3-VL-8B)',
+          textModelKey: 'qwen/qwen3.5-4b',
+          textIdentifier: 'luxtax-text',
+          textDisplayName: 'LM Studio Local Text (Qwen3.5-4B)',
+        };
+      },
+      runSeed: async () => {
+        calls.push('runSeed');
+        return {
+          preset: 'ADMIN_AND_TAXPAYER',
+          accounts: [
+            {
+              id: 'u-1',
+              email: 'owner@example.lu',
+              firstName: 'Aleksandar',
+              lastName: 'Gjorgjiev',
+              isAdmin: true,
+              householdRole: 'PRIMARY_FILER',
+              householdId: 'hh-1',
+            },
+          ],
+          households: [{ id: 'hh-1', name: 'Gjorgjiev Household', slug: 'gjorgjiev-household' }],
+          workspaces: [{ id: 'ws-1', householdId: 'hh-1', taxYear: 2025, taxClass: 'CLASS_1' }],
+          adminEmails: ['owner@example.lu'],
+          lmStudioConfigured: false,
+          demoDataSeeded: false,
+        };
+      },
+      syncAiRoutes: async (params) => {
+        calls.push('syncAiRoutes');
+        syncedLmStudioEndpoint = params.lmStudio?.endpointUrl;
+        return { lmStudioConfigured: Boolean(params.lmStudio?.enabled) };
+      },
+      startServices: async () => {
+        calls.push('startServices');
+        return {
+          apiBaseUrl: 'http://localhost:13000',
+          webBaseUrl: 'http://localhost:13000',
+          lanAccessEnabled: true,
+          lanUrls: ['http://192.168.1.50:13000'],
+        };
+      },
+    };
+
+    try {
+      assert.equal(detectExistingInstallation(paths), null, 'must return null before initial setup');
+
+      // Initial install at v0.2.6 (without LM Studio)
+      await runInitialProvisioning(
+        paths,
+        {
+          preset: 'ADMIN_AND_TAXPAYER',
+          primaryUser: {
+            firstName: 'Aleksandar',
+            lastName: 'Gjorgjiev',
+            email: 'owner@example.lu',
+            password: 'OriginalPassword2026!',
+            isAdmin: true,
+          },
+          household: {
+            name: 'Gjorgjiev Household',
+            taxYear: 2025,
+            taxClass: 'CLASS_1',
+            taxResidence: 'RESIDENT',
+          },
+          includeDemoData: false,
+          enableOcr: true,
+          enableLanAccess: true,
+          lmStudio: { enabled: false, profile: 'compact-multimodal', port: 1234, autoStart: false },
+        },
+        '0.2.6',
+        () => {},
+        deps,
+      );
+
+      const originalEnv = readDesktopEnvFile(paths.desktopEnvPath);
+      assert.ok(originalEnv);
+
+      const detected = detectExistingInstallation(paths);
+      assert.ok(detected, 'must detect completed previous installation');
+      assert.equal(detected.previousVersion, '0.2.6');
+      assert.equal(detected.lmStudioEnabled, false);
+      assert.deepEqual(detected.adminEmails, ['owner@example.lu']);
+      assert.equal(detected.accountsSummary[0]?.email, 'owner@example.lu');
+
+      // Now run in-place upgrade to v0.2.8 enabling LM Studio
+      calls.length = 0;
+      const upgradeOutcome = await runUpgradeOrReconfigure(
+        paths,
+        {
+          enableOcr: true,
+          enableLanAccess: true,
+          lmStudio: {
+            enabled: true,
+            profile: 'high-accuracy-pair',
+            port: 1234,
+            autoStart: true,
+            continueOnError: true,
+          },
+        },
+        '0.2.8',
+        () => {},
+        deps,
+      );
+
+      // Must NEVER wipe/re-init Postgres or re-run user/password seed!
+      assert.equal(calls.includes('initPostgres'), false, 'upgrade must NEVER call initPostgres');
+      assert.equal(calls.includes('stopPostgres'), false, 'upgrade must NEVER wipe pgdata');
+      assert.equal(calls.includes('runSeed'), false, 'upgrade must NEVER overwrite user accounts/passwords');
+      assert.deepEqual(calls, [
+        'restrictAcl',
+        'startPostgres',
+        'ensureDatabase',
+        'runMigrations',
+        'setupLmStudio',
+        'syncAiRoutes',
+        'startServices',
+      ]);
+      assert.equal(syncedLmStudioEndpoint, 'http://127.0.0.1:1234/v1');
+      assert.equal(upgradeOutcome.previousVersion, '0.2.6');
+      assert.equal(upgradeOutcome.newVersion, '0.2.8');
+      assert.equal(upgradeOutcome.migrationsApplied, 1);
+      assert.deepEqual(upgradeOutcome.preservedAdminEmails, ['owner@example.lu']);
+      assert.equal(upgradeOutcome.setupState.lmStudioEnabled, true);
+      assert.equal(upgradeOutcome.setupState.lmStudioVisionModelKey, 'qwen/qwen3-vl-8b');
+      assert.equal(upgradeOutcome.setupState.appVersion, '0.2.8');
+      assert.ok(upgradeOutcome.setupState.updatedAt);
+
+      const updatedEnv = readDesktopEnvFile(paths.desktopEnvPath);
+      assert.ok(updatedEnv);
+      assert.equal(updatedEnv.DATABASE_URL, originalEnv.DATABASE_URL, 'must preserve exact DB app password');
+      assert.equal(
+        updatedEnv.MIGRATION_DATABASE_URL,
+        originalEnv.MIGRATION_DATABASE_URL,
+        'must preserve exact DB admin password',
+      );
+      assert.equal(updatedEnv.JWT_ACCESS_SECRET, originalEnv.JWT_ACCESS_SECRET, 'must preserve JWT secret');
+      assert.equal(
+        updatedEnv.MODEL_KEY_ENCRYPTION_KEY,
+        originalEnv.MODEL_KEY_ENCRYPTION_KEY,
+        'must preserve model encryption key',
+      );
+      assert.equal(updatedEnv.ADMIN_EMAILS, originalEnv.ADMIN_EMAILS, 'must preserve ADMIN_EMAILS');
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

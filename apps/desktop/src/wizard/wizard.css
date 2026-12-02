@@ -88,6 +88,14 @@ body {
   margin-bottom: 18px;
 }
 
+.stepper.stepper-update {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.step-pill em {
+  font-style: normal;
+}
+
 .step-pill {
   display: flex;
   align-items: center;
@@ -172,6 +180,58 @@ body {
   background: rgba(251, 191, 36, 0.12);
   border: 1px solid rgba(251, 191, 36, 0.4);
   color: #fde68a;
+}
+
+.update-banner {
+  background: rgba(52, 211, 153, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+
+.update-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.update-banner-head > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.update-banner p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #d1fae5;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(14, 16, 20, 0.7);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  color: #e4e4e7;
+}
+
+.actions-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .preset-grid {

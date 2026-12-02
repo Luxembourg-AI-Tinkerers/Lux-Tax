@@ -7,11 +7,21 @@ export interface InstallChoices {
   readonly installTesseract: boolean;
   readonly enableLmStudio: boolean;
   readonly installerRunId?: string;
+  readonly isUpgrade?: boolean;
+  readonly previousVersion?: string;
+}
+
+export interface StoredAccountSummary {
+  readonly email: string;
+  readonly firstName: string;
+  readonly lastName: string;
+  readonly isAdmin: boolean;
 }
 
 export interface DesktopSetupState {
   readonly completed: boolean;
   readonly completedAt: string;
+  readonly updatedAt?: string;
   readonly appVersion: string;
   readonly handledInstallerRunId?: string;
   readonly preset: SetupAccountPreset;
@@ -28,6 +38,7 @@ export interface DesktopSetupState {
   readonly lmStudioAutoStart: boolean;
   readonly lmStudioVisionModelKey?: string;
   readonly lmStudioTextModelKey?: string;
+  readonly accountsSummary?: readonly StoredAccountSummary[];
 }
 
 export interface BuildDesktopEnvParams {
@@ -255,6 +266,11 @@ export function readInstallChoices(
       installerRunId:
         typeof raw.installerRunId === 'string' && raw.installerRunId.trim()
           ? raw.installerRunId.trim()
+          : undefined,
+      isUpgrade: typeof raw.isUpgrade === 'boolean' ? raw.isUpgrade : undefined,
+      previousVersion:
+        typeof raw.previousVersion === 'string' && raw.previousVersion.trim()
+          ? raw.previousVersion.trim()
           : undefined,
     };
   } catch {

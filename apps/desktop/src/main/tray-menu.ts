@@ -171,7 +171,7 @@ export function createDesktopTray(params: {
         : []),
       { type: 'separator' },
       { label: 'Backup Tax Database (.sql)...', click: () => void handleBackup() },
-      { label: 'Add Account / Reconfigure Integrations...', click: () => params.onOpenSetupWizard() },
+      { label: 'Configure Integrations / Add Account...', click: () => params.onOpenSetupWizard() },
       { label: 'Open Local Data Folder', click: () => void shell.openPath(params.paths.userDataRoot) },
       { label: 'Open Logs Folder', click: () => void shell.openPath(params.paths.logsDir) },
       { type: 'separator' },

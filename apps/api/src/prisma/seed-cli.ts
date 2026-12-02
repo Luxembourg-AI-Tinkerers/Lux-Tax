@@ -1,11 +1,17 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
-import { bootstrapSeedSchema, executeBootstrapSeed } from './bootstrap-seed';
+import {
+  bootstrapSeedSchema,
+  executeBootstrapSeed,
+  syncAiGovernanceRoutes,
+} from './bootstrap-seed';
 
 interface SeedCliEnvelope {
+  readonly mode?: 'bootstrap' | 'ai-routes-only';
   readonly databaseUrl?: string;
-  readonly seed: unknown;
+  readonly seed?: unknown;
+  readonly lmStudio?: unknown;
 }
 
 async function readStdin(): Promise<string> {
@@ -31,13 +37,19 @@ async function main(): Promise<void> {
     throw new Error('DATABASE_URL (or stdin databaseUrl) is required for seeding');
   }
 
-  const parsedSeed = bootstrapSeedSchema.parse(envelope.seed ?? envelope);
-
   const pool = new Pool({ connectionString: databaseUrl });
   const adapter = new PrismaPg(pool);
   const prisma = new PrismaClient({ adapter });
 
   try {
+    if (envelope.mode === 'ai-routes-only') {
+      const parsedLmStudio = bootstrapSeedSchema.shape.lmStudio.parse(envelope.lmStudio);
+      const lmStudioConfigured = await syncAiGovernanceRoutes(prisma, parsedLmStudio);
+      process.stdout.write(`${JSON.stringify({ mode: 'ai-routes-only', lmStudioConfigured })}\n`);
+      return;
+    }
+
+    const parsedSeed = bootstrapSeedSchema.parse(envelope.seed ?? envelope);
     const result = await executeBootstrapSeed(prisma, parsedSeed);
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {

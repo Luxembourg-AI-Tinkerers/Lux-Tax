@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wizardSubmissionSchema } from '../src/main/wizard-schema';
+import { wizardSubmissionSchema, wizardUpdateSchema } from '../src/main/wizard-schema';
 
 function makeBaseSubmission() {
   return {
@@ -151,5 +151,38 @@ describe('wizardSubmissionSchema', () => {
       lmStudio: { ...base.lmStudio, port: 80 },
     });
     assert.equal(invalidPort.success, false);
+  });
+
+  test('wizardUpdateSchema validates in-place upgrade payloads without requiring account or household fields', () => {
+    const parsed = wizardUpdateSchema.safeParse({
+      enableOcr: true,
+      enableLanAccess: false,
+      lmStudio: {
+        enabled: true,
+        profile: 'high-accuracy-pair',
+        port: 1234,
+        autoStart: true,
+        continueOnError: true,
+      },
+    });
+    assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+    if (parsed.success) {
+      assert.equal(parsed.data.enableLanAccess, false);
+      assert.equal(parsed.data.lmStudio.profile, 'high-accuracy-pair');
+    }
+
+    const badCustom = wizardUpdateSchema.safeParse({
+      enableOcr: true,
+      enableLanAccess: true,
+      lmStudio: {
+        enabled: true,
+        profile: 'custom',
+        customVisionSlug: 'bad slug; whoami',
+        port: 1234,
+        autoStart: true,
+        continueOnError: true,
+      },
+    });
+    assert.equal(badCustom.success, false);
   });
 });

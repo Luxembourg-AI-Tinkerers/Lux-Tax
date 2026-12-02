@@ -90,4 +90,17 @@ export const wizardSubmissionSchema = z
     }
   });
 
+export const wizardUpdateSchema = z.object({
+  enableOcr: z.boolean().default(true),
+  enableLanAccess: z.boolean().default(true),
+  lmStudio: wizardLmStudioRequestSchema.default({
+    enabled: false,
+    profile: 'compact-multimodal',
+    port: 1234,
+    autoStart: true,
+    continueOnError: false,
+  }),
+});
+
 export type WizardSubmissionInput = z.infer<typeof wizardSubmissionSchema>;
+export type WizardUpdateInput = z.infer<typeof wizardUpdateSchema>;

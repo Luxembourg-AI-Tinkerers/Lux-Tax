@@ -1,6 +1,6 @@
 {
   "name": "luxembourg-personal-tax-workspace",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Luxembourg Personal Tax Workspace - Monorepo",
   "packageManager": "pnpm@11.18.0",

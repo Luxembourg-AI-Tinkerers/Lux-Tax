@@ -116,23 +116,33 @@ describe('desktop config-store', () => {
       const fallbackChoicesPath = path.join(dir, 'bundled-choices.json');
       fs.writeFileSync(
         fallbackChoicesPath,
-        JSON.stringify({ installTesseract: true, enableLmStudio: true, installerRunId: '0.2.7' }),
+        JSON.stringify({
+          installTesseract: true,
+          enableLmStudio: true,
+          installerRunId: '0.2.8',
+          isUpgrade: true,
+          previousVersion: '0.2.7',
+        }),
       );
       assert.deepEqual(readInstallChoices(path.join(dir, 'missing.json'), fallbackChoicesPath), {
         installTesseract: true,
         enableLmStudio: true,
-        installerRunId: '0.2.7',
+        installerRunId: '0.2.8',
+        isUpgrade: true,
+        previousVersion: '0.2.7',
       });
 
       const choicesPath = path.join(dir, 'install-choices.json');
       fs.writeFileSync(
         choicesPath,
-        JSON.stringify({ installTesseract: false, enableLmStudio: false, installerRunId: '0.2.7' }),
+        JSON.stringify({ installTesseract: false, enableLmStudio: false, installerRunId: '0.2.8' }),
       );
       assert.deepEqual(readInstallChoices(choicesPath, fallbackChoicesPath), {
         installTesseract: false,
         enableLmStudio: false,
-        installerRunId: '0.2.7',
+        installerRunId: '0.2.8',
+        isUpgrade: undefined,
+        previousVersion: undefined,
       });
 
       // When a stale per-user file exists from an older version and a newer per-machine
@@ -148,7 +158,9 @@ describe('desktop config-store', () => {
       assert.deepEqual(readInstallChoices(choicesPath, fallbackChoicesPath), {
         installTesseract: true,
         enableLmStudio: true,
-        installerRunId: '0.2.7',
+        installerRunId: '0.2.8',
+        isUpgrade: true,
+        previousVersion: '0.2.7',
       });
 
       const statePath = path.join(dir, 'setup-state.json');

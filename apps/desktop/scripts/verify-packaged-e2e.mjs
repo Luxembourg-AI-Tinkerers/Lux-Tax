@@ -60,11 +60,17 @@ const asarRoot = path.join(resourcesDir, 'app.asar');
 
 const pkg = require(path.join(asarRoot, 'package.json'));
 const { resolveDesktopPaths } = require(path.join(asarRoot, 'dist/main/paths.js'));
-const { wizardSubmissionSchema } = require(path.join(asarRoot, 'dist/main/wizard-schema.js'));
+const { readDesktopEnvFile, readSetupState, writeSetupState } = require(path.join(asarRoot, 'dist/main/config-store.js'));
+const { wizardSubmissionSchema, wizardUpdateSchema } = require(path.join(asarRoot, 'dist/main/wizard-schema.js'));
 const { LMSTUDIO_MODEL_PROFILES, stripAnsi } = require(path.join(asarRoot, 'dist/main/lmstudio-manager.js'));
 const { stopCluster, readRunningClusterPort } = require(path.join(asarRoot, 'dist/main/postgres-manager.js'));
 const { DesktopServiceSupervisor } = require(path.join(asarRoot, 'dist/main/service-supervisor.js'));
-const { createDefaultProvisioningDeps, runInitialProvisioning } = require(path.join(asarRoot, 'dist/main/provisioning-service.js'));
+const {
+  createDefaultProvisioningDeps,
+  detectExistingInstallation,
+  runInitialProvisioning,
+  runUpgradeOrReconfigure,
+} = require(path.join(asarRoot, 'dist/main/provisioning-service.js'));
 
 async function main() {
   console.log('Executing inside packaged Lux-Tax.exe:', {
@@ -239,6 +245,96 @@ async function main() {
     assert.equal(hhRes.status, 200);
     const households = await hhRes.json();
     assert.equal(households[0]?.name, 'Dupont Packaged Household');
+
+    // --- SCENARIO 3: In-place Upgrade & Reconfigure (preserves accounts, passwords, secrets, households) ---
+    console.log('\\n--- Attempt 3 (In-Place Upgrade): detecting previous install, preserving DB/secrets/accounts, syncing AI routes ---');
+    const preUpgradeEnv = readDesktopEnvFile(paths.desktopEnvPath);
+    const preUpgradeState = readSetupState(paths.setupStatePath);
+    assert.ok(preUpgradeEnv && preUpgradeState);
+    writeSetupState(paths.setupStatePath, { ...preUpgradeState, appVersion: '0.2.6' });
+
+    const detectedExisting = detectExistingInstallation(paths);
+    assert.ok(detectedExisting && detectedExisting.detected === true, 'must detect previous installation');
+    assert.equal(detectedExisting.previousVersion, '0.2.6');
+    assert.equal(detectedExisting.accountsSummary.length, 2);
+
+    const parsedUpdate = wizardUpdateSchema.safeParse({
+      enableOcr: true,
+      enableLanAccess: true,
+      lmStudio: {
+        enabled: true,
+        profile: 'high-accuracy-pair',
+        port: 1234,
+        autoStart: false,
+        continueOnError: true,
+      },
+    });
+    assert.equal(parsedUpdate.success, true);
+
+    const upgradeDeps = {
+      ...baseDeps,
+      setupLmStudio: async (req) => ({
+        ready: true,
+        endpointUrl: \`http://127.0.0.1:\${req.port}/v1\`,
+        port: req.port,
+        visionModelKey: 'qwen/qwen3-vl-8b',
+        visionIdentifier: 'luxtax-vision',
+        visionDisplayName: 'LM Studio Local Vision (Qwen3-VL-8B)',
+        textModelKey: 'qwen/qwen3.5-4b',
+        textIdentifier: 'luxtax-text',
+        textDisplayName: 'LM Studio Local Text (Qwen3.5-4B)',
+      }),
+    };
+
+    const upgradeOutcome = await runUpgradeOrReconfigure(
+      paths,
+      parsedUpdate.data,
+      pkg.version,
+      (e) => console.log(\`  [upgrade/\${e.stepId}] \${e.status}: \${e.message}\`),
+      upgradeDeps,
+    );
+
+    assert.equal(upgradeOutcome.previousVersion, '0.2.6');
+    assert.equal(upgradeOutcome.newVersion, pkg.version);
+    assert.equal(upgradeOutcome.migrationsApplied, 0, 'existing DB must not re-apply already applied migrations');
+
+    const postUpgradeEnv = readDesktopEnvFile(paths.desktopEnvPath);
+    assert.equal(postUpgradeEnv.JWT_ACCESS_SECRET, preUpgradeEnv.JWT_ACCESS_SECRET, 'upgrade must preserve JWT secret');
+    assert.equal(postUpgradeEnv.MODEL_KEY_ENCRYPTION_KEY, preUpgradeEnv.MODEL_KEY_ENCRYPTION_KEY, 'upgrade must preserve encryption key');
+    assert.equal(postUpgradeEnv.DATABASE_URL, preUpgradeEnv.DATABASE_URL, 'upgrade must preserve DB credentials');
+    assert.equal(postUpgradeEnv.ADMIN_EMAILS, preUpgradeEnv.ADMIN_EMAILS, 'upgrade must preserve ADMIN_EMAILS');
+
+    // Original Admin & Taxpayer passwords and household MUST still work untouched!
+    const postAdminLogin = await fetch(\`\${upgradeOutcome.urls.apiBaseUrl}/api/auth/login\`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin.pkg@luxtax.local', password: 'AdminPkgPassword2026!' }),
+    });
+    assert.equal(postAdminLogin.status, 200, 'Original Admin password must still work after in-place upgrade');
+    const postAdminToken = (await postAdminLogin.json()).tokens.accessToken;
+
+    const postModelsRes = await fetch(\`\${upgradeOutcome.urls.apiBaseUrl}/api/admin/models\`, {
+      headers: { Authorization: \`Bearer \${postAdminToken}\` },
+    });
+    assert.equal(postModelsRes.status, 200);
+    const postModels = await postModelsRes.json();
+    assert.ok(postModels.some((m) => m.id === 'mdl-lmstudio-vision'), 'LM Studio vision model synced');
+    assert.ok(postModels.some((m) => m.id === 'mdl-lmstudio-text'), 'LM Studio text model synced during upgrade');
+
+    const postUserLogin = await fetch(\`\${upgradeOutcome.urls.apiBaseUrl}/api/auth/login\`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'user.pkg@luxtax.local', password: 'UserPkgPassword2026!' }),
+    });
+    assert.equal(postUserLogin.status, 200, 'Original Taxpayer password must still work after in-place upgrade');
+    const postUserToken = (await postUserLogin.json()).tokens.accessToken;
+    const postHhRes = await fetch(\`\${upgradeOutcome.urls.apiBaseUrl}/api/households\`, {
+      headers: { Authorization: \`Bearer \${postUserToken}\` },
+    });
+    assert.equal(postHhRes.status, 200);
+    const postHouseholds = await postHhRes.json();
+    assert.equal(postHouseholds[0]?.name, 'Dupont Packaged Household', 'Existing household preserved after upgrade');
+    console.log('PASS: In-place upgrade preserved accounts, passwords, secrets, households, and synced AI routes cleanly.');
 
     console.log('\\nALL ISOLATED PACKAGED E2E CHECKS PASSED!');
   } finally {

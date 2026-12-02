@@ -21,11 +21,16 @@ import { startLmStudioBackground } from './lmstudio-manager';
 import { DesktopServiceSupervisor, runNodeScriptWithStdinJson, type RunningServiceUrls } from './service-supervisor';
 import { registerWizardIpcHandlers } from './ipc-handlers';
 import { createDesktopTray, type TrayController } from './tray-menu';
-import type { ProvisioningOutcome } from './provisioning-service';
+import {
+  detectExistingInstallation,
+  type ProvisioningOutcome,
+  type UpgradeOutcome,
+} from './provisioning-service';
 
 const supervisor = new DesktopServiceSupervisor();
 let mainWindow: BrowserWindow | null = null;
 let wizardWindow: BrowserWindow | null = null;
+let currentWizardMode: 'auto' | 'add-account' = 'auto';
 let tray: TrayController | null = null;
 let isQuitting = false;
 let latestUrls: RunningServiceUrls | null = null;
@@ -120,6 +125,20 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
   const appUrl = new URL(storedEnv.DATABASE_URL);
   const dbName = appUrl.pathname.replace(/^\//, '') || 'luxtax';
 
+  const installChoices = readInstallChoices(
+    desktopPaths.installChoicesPath,
+    desktopPaths.bundledInstallChoicesPath,
+  );
+  const ocrBundled = isTesseractBundled(desktopPaths);
+  const isNewInstallerRun = Boolean(
+    installChoices.installerRunId && installChoices.installerRunId !== setupState.handledInstallerRunId,
+  );
+  const effectiveOcrEnabled = !ocrBundled
+    ? false
+    : isNewInstallerRun
+      ? installChoices.installTesseract
+      : setupState.ocrEnabled;
+
   const runtimeEnv = buildDesktopEnv({
     apiPort: ports.apiPort,
     webPort: ports.webPort,
@@ -136,8 +155,8 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
     adminEmails: (storedEnv.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim()).filter(Boolean),
     uploadDir: desktopPaths.uploadsDir,
     tmpDir: desktopPaths.tmpDir,
-    tesseractPath: setupState.ocrEnabled && isTesseractBundled(desktopPaths) ? desktopPaths.tesseractExePath : null,
-    tessdataDir: setupState.ocrEnabled && isTesseractBundled(desktopPaths) ? desktopPaths.tessdataDir : null,
+    tesseractPath: effectiveOcrEnabled ? desktopPaths.tesseractExePath : null,
+    tessdataDir: effectiveOcrEnabled ? desktopPaths.tessdataDir : null,
     lmStudio: setupState.lmStudioEnabled
       ? {
           enabled: true,
@@ -151,26 +170,22 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
       : { enabled: false, port: setupState.lmStudioPort, autoStart: false },
   });
 
-  if (
+  const currentAppVersion = app.getVersion();
+  const versionChanged = setupState.appVersion !== currentAppVersion;
+  const envChanged =
     ports.pgPort !== setupState.ports.pg ||
     ports.apiPort !== setupState.ports.api ||
     ports.webPort !== setupState.ports.web ||
     ports.webInternalPort !== setupState.ports.webInternal ||
+    effectiveOcrEnabled !== setupState.ocrEnabled ||
     storedEnv.TRUST_PROXY !== runtimeEnv.TRUST_PROXY ||
     storedEnv.LUXTAX_LAN_ACCESS !== runtimeEnv.LUXTAX_LAN_ACCESS ||
-    storedEnv.LOCAL_MODEL_ALLOWED_ORIGINS !== runtimeEnv.LOCAL_MODEL_ALLOWED_ORIGINS
-  ) {
+    storedEnv.LOCAL_MODEL_ALLOWED_ORIGINS !== runtimeEnv.LOCAL_MODEL_ALLOWED_ORIGINS ||
+    (storedEnv.OCR_TESSERACT_PATH ?? '') !== (runtimeEnv.OCR_TESSERACT_PATH ?? '') ||
+    (storedEnv.TESSDATA_PREFIX ?? '') !== (runtimeEnv.TESSDATA_PREFIX ?? '');
+
+  if (envChanged) {
     writeDesktopEnvFile(desktopPaths.desktopEnvPath, runtimeEnv);
-    writeSetupState(desktopPaths.setupStatePath, {
-      ...setupState,
-      lanAccessEnabled,
-      ports: {
-        pg: ports.pgPort,
-        api: ports.apiPort,
-        web: ports.webPort,
-        webInternal: ports.webInternalPort,
-      },
-    });
   }
 
   await startCluster({
@@ -191,6 +206,23 @@ async function bootConfiguredRuntime(): Promise<RunningServiceUrls> {
     },
     timeoutMs: 90_000,
   });
+
+  if (envChanged || versionChanged || isNewInstallerRun) {
+    writeSetupState(desktopPaths.setupStatePath, {
+      ...setupState,
+      appVersion: currentAppVersion,
+      ...(versionChanged ? { updatedAt: new Date().toISOString() } : {}),
+      handledInstallerRunId: installChoices.installerRunId ?? setupState.handledInstallerRunId,
+      ocrEnabled: effectiveOcrEnabled,
+      lanAccessEnabled,
+      ports: {
+        pg: ports.pgPort,
+        api: ports.apiPort,
+        web: ports.webPort,
+        webInternal: ports.webInternalPort,
+      },
+    });
+  }
 
   const urls = await supervisor.start(desktopPaths, runtimeEnv);
   latestUrls = urls;
@@ -281,19 +313,28 @@ function openWorkspaceWindow(urls: RunningServiceUrls): void {
   void mainWindow.loadURL(`${urls.webBaseUrl}/login`);
 }
 
-function openSetupWizardWindow(): void {
+function openSetupWizardWindow(mode: 'auto' | 'add-account' = 'auto'): void {
+  currentWizardMode = mode;
   if (wizardWindow && !wizardWindow.isDestroyed()) {
     wizardWindow.show();
     wizardWindow.focus();
     return;
   }
 
+  const hasExisting = Boolean(detectExistingInstallation(desktopPaths));
+  const title =
+    mode === 'add-account'
+      ? 'Lux-Tax — Add Account'
+      : hasExisting
+        ? 'Lux-Tax — Update & Configure Installation'
+        : 'Lux-Tax Initial Setup Wizard';
+
   wizardWindow = new BrowserWindow({
     width: 860,
     height: 760,
     minWidth: 760,
     minHeight: 640,
-    title: 'Lux-Tax Initial Setup Wizard',
+    title,
     icon: resolveAppIconPath(),
     backgroundColor: '#0e1014',
     resizable: true,
@@ -370,7 +411,12 @@ if (!gotSingleInstanceLock) {
       appVersion: app.getVersion(),
       supervisor,
       getWizardWindow: () => wizardWindow,
+      getWizardMode: () => currentWizardMode,
       onProvisioningCompleted: (outcome: ProvisioningOutcome) => {
+        latestUrls = outcome.urls;
+        void tray?.refresh();
+      },
+      onUpdateCompleted: (outcome: UpgradeOutcome) => {
         latestUrls = outcome.urls;
         void tray?.refresh();
       },
@@ -414,7 +460,8 @@ if (!gotSingleInstanceLock) {
       onQuit: () => shutdownAndQuit(),
     });
 
-    const forceSetup = process.argv.includes('--setup') || process.argv.includes('--add-account');
+    const forceAddAccount = process.argv.includes('--add-account');
+    const forceSetup = process.argv.includes('--setup') || forceAddAccount;
     const existingSetup = readSetupState(desktopPaths.setupStatePath);
     const installChoices = readInstallChoices(
       desktopPaths.installChoicesPath,
@@ -433,7 +480,7 @@ if (!gotSingleInstanceLock) {
       !isClusterInitialized(desktopPaths.pgDataDir) ||
       pendingLmStudioFromInstaller
     ) {
-      openSetupWizardWindow();
+      openSetupWizardWindow(forceAddAccount ? 'add-account' : 'auto');
       return;
     }
 
@@ -447,7 +494,11 @@ if (!gotSingleInstanceLock) {
       backgroundColor: '#0e1014',
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    void splash.loadURL(createSplashHtml('Starting local database and Luxembourg tax engine...'));
+    const splashMessage =
+      existingSetup.appVersion !== app.getVersion()
+        ? `Updating Lux-Tax (v${existingSetup.appVersion} -> v${app.getVersion()}) and applying database migrations...`
+        : 'Starting local database and Luxembourg tax engine...';
+    void splash.loadURL(createSplashHtml(splashMessage));
 
     try {
       const urls = await bootConfiguredRuntime();

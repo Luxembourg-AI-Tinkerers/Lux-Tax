@@ -15,6 +15,7 @@ import {
   writeDesktopEnvFile,
   writeSetupState,
   type DesktopSetupState,
+  type StoredAccountSummary,
 } from './config-store';
 import {
   ensureDesktopDirectories,
@@ -105,6 +106,41 @@ export interface ProvisioningOutcome {
   readonly lmStudioWarning: string | null;
 }
 
+export interface ExistingInstallationInfo {
+  readonly detected: true;
+  readonly previousVersion: string;
+  readonly completedAt: string;
+  readonly updatedAt: string | null;
+  readonly preset: SetupAccountPreset;
+  readonly ocrEnabled: boolean;
+  readonly lanAccessEnabled: boolean;
+  readonly lmStudioEnabled: boolean;
+  readonly lmStudioPort: number;
+  readonly lmStudioAutoStart: boolean;
+  readonly lmStudioVisionModelKey: string | null;
+  readonly lmStudioTextModelKey: string | null;
+  readonly adminEmails: readonly string[];
+  readonly accountsSummary: readonly StoredAccountSummary[];
+}
+
+export interface UpgradeSubmission {
+  readonly enableOcr: boolean;
+  readonly enableLanAccess?: boolean;
+  readonly lmStudio: LmStudioSetupRequest;
+}
+
+export interface UpgradeOutcome {
+  readonly previousVersion: string;
+  readonly newVersion: string;
+  readonly migrationsApplied: number;
+  readonly migrationsTotal: number;
+  readonly preservedAdminEmails: readonly string[];
+  readonly accountsSummary: readonly StoredAccountSummary[];
+  readonly urls: RunningServiceUrls;
+  readonly setupState: DesktopSetupState;
+  readonly lmStudioWarning: string | null;
+}
+
 export interface ProvisioningDeps {
   readonly restrictAcl: (dirPath: string) => Promise<void>;
   readonly allocatePorts: (preferred?: AllocateDesktopPortsOptions) => Promise<AllocatedDesktopPorts>;
@@ -148,6 +184,11 @@ export interface ProvisioningDeps {
     payload: BootstrapSeedPayload,
     params: { readonly apiDir: string; readonly databaseUrl: string },
   ) => Promise<SeedResultSummary>;
+  readonly syncAiRoutes?: (params: {
+    readonly apiDir: string;
+    readonly databaseUrl: string;
+    readonly lmStudio?: BootstrapSeedPayload['lmStudio'];
+  }) => Promise<{ readonly lmStudioConfigured: boolean }>;
   readonly startServices: (
     paths: DesktopPaths,
     envVars: Readonly<Record<string, string>>,
@@ -196,8 +237,72 @@ export function createDefaultProvisioningDeps(
         },
         timeoutMs: 120_000,
       }),
+    syncAiRoutes: async (params) =>
+      runNodeScriptWithStdinJson({
+        scriptPath: path.join(params.apiDir, 'dist', 'src', 'prisma', 'seed-cli.js'),
+        cwd: params.apiDir,
+        env: {},
+        stdinPayload: {
+          mode: 'ai-routes-only',
+          databaseUrl: params.databaseUrl,
+          lmStudio: params.lmStudio,
+        },
+        timeoutMs: 120_000,
+      }),
     startServices: (paths, envVars) => supervisor.restart(paths, envVars),
   };
+}
+
+export function detectExistingInstallation(paths: DesktopPaths): ExistingInstallationInfo | null {
+  const setupState = readSetupState(paths.setupStatePath);
+  const storedEnv = readDesktopEnvFile(paths.desktopEnvPath);
+  if (!setupState || !storedEnv || !isClusterInitialized(paths.pgDataDir)) {
+    return null;
+  }
+
+  const adminEmails = (storedEnv.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  return {
+    detected: true,
+    previousVersion: setupState.appVersion,
+    completedAt: setupState.completedAt,
+    updatedAt: setupState.updatedAt ?? null,
+    preset: setupState.preset,
+    ocrEnabled: setupState.ocrEnabled,
+    lanAccessEnabled:
+      typeof setupState.lanAccessEnabled === 'boolean'
+        ? setupState.lanAccessEnabled
+        : storedEnv.LUXTAX_LAN_ACCESS === 'true',
+    lmStudioEnabled: setupState.lmStudioEnabled,
+    lmStudioPort: setupState.lmStudioPort,
+    lmStudioAutoStart: setupState.lmStudioAutoStart,
+    lmStudioVisionModelKey: setupState.lmStudioVisionModelKey ?? null,
+    lmStudioTextModelKey: setupState.lmStudioTextModelKey ?? null,
+    adminEmails,
+    accountsSummary: setupState.accountsSummary ?? [],
+  };
+}
+
+function mergeAccountsSummary(
+  existing: readonly StoredAccountSummary[] | undefined,
+  added: readonly SeedResultSummary['accounts'][number][],
+): readonly StoredAccountSummary[] {
+  const byEmail = new Map<string, StoredAccountSummary>();
+  for (const acc of existing ?? []) {
+    byEmail.set(acc.email.toLowerCase(), acc);
+  }
+  for (const acc of added) {
+    byEmail.set(acc.email.toLowerCase(), {
+      email: acc.email,
+      firstName: acc.firstName,
+      lastName: acc.lastName,
+      isAdmin: acc.isAdmin,
+    });
+  }
+  return [...byEmail.values()];
 }
 
 function extractPasswordFromUrl(urlString: string | undefined): string | null {
@@ -450,9 +555,11 @@ export async function runInitialProvisioning(
     paths.installChoicesPath,
     paths.bundledInstallChoicesPath,
   );
+  const nowIso = new Date().toISOString();
   const setupState: DesktopSetupState = {
     completed: true,
-    completedAt: new Date().toISOString(),
+    completedAt: existingSetup?.completedAt ?? nowIso,
+    ...(existingSetup ? { updatedAt: nowIso } : {}),
     appVersion,
     handledInstallerRunId: installChoices.installerRunId ?? appVersion,
     preset: submission.preset,
@@ -469,6 +576,7 @@ export async function runInitialProvisioning(
     lmStudioAutoStart: Boolean(lmStudioOutcome?.ready && submission.lmStudio.autoStart),
     lmStudioVisionModelKey: lmStudioOutcome?.visionModelKey,
     lmStudioTextModelKey: lmStudioOutcome?.textModelKey,
+    accountsSummary: mergeAccountsSummary(existingSetup?.accountsSummary, seedResult.accounts),
   };
   writeSetupState(paths.setupStatePath, setupState);
   emit({ stepId: 'config', status: 'done', message: 'Configuration saved securely.' });
@@ -478,6 +586,292 @@ export async function runInitialProvisioning(
   emit({ stepId: 'launch', status: 'done', message: 'Lux-Tax is running and ready!' });
 
   return { seedResult, urls, setupState, lmStudioWarning };
+}
+
+/**
+ * Updates an existing Lux-Tax installation in place without wiping or modifying
+ * existing user accounts, passwords, households, documents, or tax returns.
+ */
+export async function runUpgradeOrReconfigure(
+  paths: DesktopPaths,
+  submission: UpgradeSubmission,
+  appVersion: string,
+  emit: (event: ProvisioningProgressEvent) => void,
+  deps: ProvisioningDeps,
+): Promise<UpgradeOutcome> {
+  emit({ stepId: 'directories', status: 'running', message: 'Verifying existing local data directories...' });
+  ensureDesktopDirectories(paths);
+  await deps.restrictAcl(paths.configDir);
+
+  const existingEnv = readDesktopEnvFile(paths.desktopEnvPath);
+  const existingSetup = readSetupState(paths.setupStatePath);
+  if (!existingEnv || !existingSetup || !isClusterInitialized(paths.pgDataDir)) {
+    throw new Error(
+      'No completed Lux-Tax installation was found to update. Please run initial setup instead.',
+    );
+  }
+  emit({
+    stepId: 'directories',
+    status: 'done',
+    message: `Preserving existing data folder (${paths.userDataRoot}).`,
+  });
+
+  emit({
+    stepId: 'secrets',
+    status: 'running',
+    message: 'Reusing existing database credentials, cryptographic keys, and ports...',
+  });
+  const migUrl = new URL(existingEnv.MIGRATION_DATABASE_URL);
+  const appUrl = new URL(existingEnv.DATABASE_URL);
+  const dbName = appUrl.pathname.replace(/^\//, '') || DB_NAME;
+  const adminDbUser = decodeURIComponent(migUrl.username) || ADMIN_DB_USER;
+  const adminDbPassword = decodeURIComponent(migUrl.password);
+  const appDbUser = decodeURIComponent(appUrl.username) || APP_DB_USER;
+  const appDbPassword = decodeURIComponent(appUrl.password);
+  const jwtAccessSecret = existingEnv.JWT_ACCESS_SECRET;
+  const modelKeyEncryptionKey = existingEnv.MODEL_KEY_ENCRYPTION_KEY;
+  const preservedAdminEmails = (existingEnv.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim())
+    .filter(Boolean);
+
+  if (!adminDbPassword || !appDbPassword || !jwtAccessSecret || !modelKeyEncryptionKey) {
+    throw new Error('Existing desktop.env is missing required credentials; cannot update safely.');
+  }
+
+  const lanAccessEnabled =
+    typeof submission.enableLanAccess === 'boolean'
+      ? submission.enableLanAccess
+      : (existingSetup.lanAccessEnabled ?? existingEnv.LUXTAX_LAN_ACCESS === 'true');
+
+  const runningPgPort = readRunningClusterPort(paths.pgDataDir);
+  const ports = await deps.allocatePorts({
+    pgPort: runningPgPort ?? existingSetup.ports.pg,
+    reusePgPort: runningPgPort ?? undefined,
+    apiPort: existingSetup.ports.api,
+    webPort: existingSetup.ports.web,
+    webInternalPort: existingSetup.ports.webInternal ?? existingSetup.ports.web + 2,
+    lanAccessEnabled,
+  });
+  emit({
+    stepId: 'secrets',
+    status: 'done',
+    message: `Preserved credentials & loopback ports (DB ${ports.pgPort}, API ${ports.apiPort}, Web ${ports.webPort}).`,
+  });
+
+  emit({ stepId: 'postgres', status: 'running', message: 'Starting existing embedded PostgreSQL cluster...' });
+  await deps.startPostgres({
+    pgBinDir: paths.postgresBinDir,
+    pgDataDir: paths.pgDataDir,
+    port: ports.pgPort,
+    logFile: path.join(paths.logsDir, 'postgres.log'),
+  });
+  await deps.ensureDatabase({
+    pgBinDir: paths.postgresBinDir,
+    port: ports.pgPort,
+    superuser: adminDbUser,
+    password: adminDbPassword,
+    dbName,
+  });
+  emit({
+    stepId: 'postgres',
+    status: 'done',
+    message: `Existing PostgreSQL cluster verified on 127.0.0.1:${ports.pgPort}.`,
+  });
+
+  const migrationDatabaseUrl = buildPostgresUrl({
+    user: adminDbUser,
+    password: adminDbPassword,
+    port: ports.pgPort,
+    dbName,
+  });
+  const appDatabaseUrl = buildPostgresUrl({
+    user: appDbUser,
+    password: appDbPassword,
+    port: ports.pgPort,
+    dbName,
+  });
+
+  emit({ stepId: 'migrations', status: 'running', message: 'Applying any new database schema migrations...' });
+  const migrationResult = await deps.runMigrations({
+    apiDir: paths.apiDir,
+    migrationsDir: paths.migrationsDir,
+    migrationDatabaseUrl,
+    appDbUser,
+    appDbPassword,
+    dbName,
+  });
+  emit({
+    stepId: 'migrations',
+    status: 'done',
+    message: `Database schema up to date (${migrationResult.applied.length} newly applied, ${migrationResult.skipped.length} preserved).`,
+  });
+
+  let lmStudioOutcome: LmStudioSetupOutcome | null = null;
+  let lmStudioWarning: string | null = null;
+
+  if (submission.lmStudio.enabled) {
+    emit({
+      stepId: 'lmstudio',
+      status: 'running',
+      message: 'Checking/installing LM Studio & required local model(s)...',
+      percent: 0,
+    });
+    try {
+      lmStudioOutcome = await deps.setupLmStudio(submission.lmStudio, (message, percent) => {
+        emit({ stepId: 'lmstudio', status: 'running', message, percent });
+      });
+      emit({
+        stepId: 'lmstudio',
+        status: 'done',
+        message: `LM Studio ready at ${lmStudioOutcome.endpointUrl} (${lmStudioOutcome.visionModelKey}).`,
+        percent: 100,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (submission.lmStudio.continueOnError) {
+        lmStudioWarning = `LM Studio setup skipped: ${msg}`;
+        emit({ stepId: 'lmstudio', status: 'warning', message: lmStudioWarning });
+      } else {
+        emit({ stepId: 'lmstudio', status: 'error', message: `LM Studio setup failed: ${msg}` });
+        throw err;
+      }
+    }
+  } else {
+    emit({
+      stepId: 'lmstudio',
+      status: 'skipped',
+      message: 'LM Studio not enabled for this update (existing tax data preserved).',
+    });
+  }
+
+  emit({
+    stepId: 'seed',
+    status: 'running',
+    message: 'Syncing AI Model Registry & routes (existing accounts untouched)...',
+  });
+  if (deps.syncAiRoutes) {
+    await deps.syncAiRoutes({
+      apiDir: paths.apiDir,
+      databaseUrl: appDatabaseUrl,
+      ...(lmStudioOutcome?.ready
+        ? {
+            lmStudio: {
+              enabled: true,
+              endpointUrl: lmStudioOutcome.endpointUrl,
+              visionModelId: lmStudioOutcome.visionIdentifier,
+              visionDisplayName: lmStudioOutcome.visionDisplayName,
+              textModelId: lmStudioOutcome.textIdentifier,
+              textDisplayName: lmStudioOutcome.textDisplayName,
+              timeoutMs: 90_000,
+            },
+          }
+        : {}),
+    });
+  }
+  emit({
+    stepId: 'seed',
+    status: 'done',
+    message: lmStudioOutcome?.ready
+      ? 'AI routes updated; all existing accounts, households, and tax data preserved.'
+      : 'All existing accounts, households, and tax data preserved unchanged.',
+  });
+
+  emit({ stepId: 'config', status: 'running', message: 'Updating desktop configuration in place...' });
+  const ocrBundled = isTesseractBundled(paths);
+  const ocrEnabled = submission.enableOcr && ocrBundled;
+  const keepPriorLmStudio =
+    submission.lmStudio.enabled && !lmStudioOutcome && Boolean(lmStudioWarning) && existingSetup.lmStudioEnabled;
+  const effectiveLmEnabled = Boolean(lmStudioOutcome?.ready) || keepPriorLmStudio;
+  const resolvedLmPort = lmStudioOutcome?.port ?? (keepPriorLmStudio ? existingSetup.lmStudioPort : submission.lmStudio.port);
+  const resolvedVisionKey =
+    lmStudioOutcome?.visionModelKey ?? (keepPriorLmStudio ? existingSetup.lmStudioVisionModelKey : undefined);
+  const resolvedTextKey =
+    lmStudioOutcome?.textModelKey ?? (keepPriorLmStudio ? existingSetup.lmStudioTextModelKey : undefined);
+  const resolvedVisionIdentifier =
+    lmStudioOutcome?.visionIdentifier ?? existingEnv.LMSTUDIO_VISION_IDENTIFIER ?? 'luxtax-vision';
+  const resolvedTextIdentifier =
+    lmStudioOutcome?.textIdentifier ?? existingEnv.LMSTUDIO_TEXT_IDENTIFIER;
+
+  const envMap = buildDesktopEnv({
+    apiPort: ports.apiPort,
+    webPort: ports.webPort,
+    webInternalPort: ports.webInternalPort,
+    pgPort: ports.pgPort,
+    lanAccessEnabled,
+    dbName,
+    adminDbUser,
+    adminDbPassword,
+    appDbUser,
+    appDbPassword,
+    jwtAccessSecret,
+    modelKeyEncryptionKey,
+    adminEmails: preservedAdminEmails,
+    uploadDir: paths.uploadsDir,
+    tmpDir: paths.tmpDir,
+    tesseractPath: ocrEnabled ? paths.tesseractExePath : null,
+    tessdataDir: ocrEnabled ? paths.tessdataDir : null,
+    lmStudio: effectiveLmEnabled
+      ? {
+          enabled: true,
+          port: resolvedLmPort,
+          autoStart: submission.lmStudio.autoStart,
+          visionModelKey: resolvedVisionKey,
+          visionIdentifier: resolvedVisionIdentifier,
+          textModelKey: resolvedTextKey,
+          textIdentifier: resolvedTextIdentifier,
+        }
+      : { enabled: false, port: resolvedLmPort, autoStart: false },
+  });
+  writeDesktopEnvFile(paths.desktopEnvPath, envMap);
+
+  const installChoices = readInstallChoices(
+    paths.installChoicesPath,
+    paths.bundledInstallChoicesPath,
+  );
+  const previousVersion = existingSetup.appVersion;
+  const setupState: DesktopSetupState = {
+    ...existingSetup,
+    completed: true,
+    updatedAt: new Date().toISOString(),
+    appVersion,
+    handledInstallerRunId: installChoices.installerRunId ?? appVersion,
+    ports: {
+      pg: ports.pgPort,
+      api: ports.apiPort,
+      web: ports.webPort,
+      webInternal: ports.webInternalPort,
+    },
+    lanAccessEnabled,
+    ocrEnabled,
+    lmStudioEnabled: effectiveLmEnabled,
+    lmStudioPort: resolvedLmPort,
+    lmStudioAutoStart: Boolean(effectiveLmEnabled && submission.lmStudio.autoStart),
+    lmStudioVisionModelKey: resolvedVisionKey,
+    lmStudioTextModelKey: resolvedTextKey,
+  };
+  writeSetupState(paths.setupStatePath, setupState);
+  emit({
+    stepId: 'config',
+    status: 'done',
+    message: `Updated Lux-Tax configuration (v${previousVersion} -> v${appVersion}).`,
+  });
+
+  emit({ stepId: 'launch', status: 'running', message: 'Restarting Lux-Tax API and Workspace UI...' });
+  const urls = await deps.startServices(paths, envMap);
+  emit({ stepId: 'launch', status: 'done', message: 'Lux-Tax updated and running!' });
+
+  return {
+    previousVersion,
+    newVersion: appVersion,
+    migrationsApplied: migrationResult.applied.length,
+    migrationsTotal: migrationResult.total,
+    preservedAdminEmails,
+    accountsSummary: setupState.accountsSummary ?? [],
+    urls,
+    setupState,
+    lmStudioWarning,
+  };
 }
 
 export type { LmStudioProfileId };
