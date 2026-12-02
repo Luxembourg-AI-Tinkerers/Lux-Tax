@@ -2,7 +2,9 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LMSTUDIO_MODEL_PROFILES,
+  buildLmsLoadArgs,
   parseDownloadProgress,
+  parseLmsLoadedInstancesJson,
   parseLmsModelsJson,
   resolveProfileModels,
   stripAnsi,
@@ -64,5 +66,33 @@ describe('lmstudio-manager', () => {
     assert.equal(parsed.length, 2);
     assert.equal(parsed[0].modelKey, 'qwen/qwen3-vl-4b');
     assert.equal(parsed[0].vision, true);
+  });
+
+  test('buildLmsLoadArgs omits Bionic-only --auto flag (regression)', () => {
+    const args = buildLmsLoadArgs('qwen/qwen3-vl-8b', 'luxtax-vision', 1800);
+    assert.equal(args.includes('--auto'), false, 'must NOT pass Bionic-only --auto flag to lms load');
+    assert.deepEqual(args, [
+      'load',
+      'qwen/qwen3-vl-8b',
+      '--identifier',
+      'luxtax-vision',
+      '--ttl',
+      '1800',
+      '--yes',
+    ]);
+  });
+
+  test('parses lms ps --json loaded instances robustly', () => {
+    const parsed = parseLmsLoadedInstancesJson(
+      JSON.stringify([
+        { modelKey: 'qwen/qwen3-vl-8b', identifier: 'luxtax-vision', status: 'idle' },
+        { path: 'qwen/qwen3.5-4b', identifier: 'luxtax-text' },
+      ]),
+    );
+    assert.deepEqual(parsed, [
+      { modelKey: 'qwen/qwen3-vl-8b', identifier: 'luxtax-vision' },
+      { modelKey: 'qwen/qwen3.5-4b', identifier: 'luxtax-text' },
+    ]);
+    assert.deepEqual(parseLmsLoadedInstancesJson(''), []);
   });
 });

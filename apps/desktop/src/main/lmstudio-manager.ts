@@ -290,6 +290,55 @@ export async function probeLmStudioServer(
   }
 }
 
+export interface LmStudioLoadedInstanceInfo {
+  readonly modelKey: string;
+  readonly identifier: string;
+}
+
+export function buildLmsLoadArgs(
+  modelKey: string,
+  identifier: string,
+  ttlSeconds = 1800,
+): readonly string[] {
+  // Never pass `--auto`: LM Studio rejects it on non-Bionic backends
+  // ("Error: This option is only available when using Bionic.").
+  // Without `--auto`, LM Studio automatically selects optimal GPU offload
+  // and default context length across standard llama.cpp / Vulkan / CUDA backends.
+  return ['load', modelKey, '--identifier', identifier, '--ttl', String(ttlSeconds), '--yes'];
+}
+
+export function parseLmsLoadedInstancesJson(
+  rawStdout: string,
+): readonly LmStudioLoadedInstanceInfo[] {
+  const trimmed = rawStdout.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const results: LmStudioLoadedInstanceInfo[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const modelKey = String(rec.modelKey ?? rec.path ?? '').trim();
+      const identifier = String(rec.identifier ?? '').trim();
+      if (modelKey && identifier) {
+        results.push({ modelKey, identifier });
+      }
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+export async function listLoadedInstances(
+  lmsPath: string,
+): Promise<readonly LmStudioLoadedInstanceInfo[]> {
+  const res = await runExec(lmsPath, ['ps', '--json'], 15_000);
+  if (res.code !== 0) return [];
+  return parseLmsLoadedInstancesJson(res.stdout);
+}
+
 export async function listDownloadedModels(lmsPath: string): Promise<readonly LmStudioLocalModelInfo[]> {
   const res = await runExec(lmsPath, ['ls', '--llm', '--json'], 20_000);
   if (res.code !== 0) return [];
@@ -493,14 +542,29 @@ async function ensureModelDownloadedAndLoaded(
   }
 
   const modelKey = matched?.modelKey ?? safeSlug.split('@')[0];
-  onProgress(`Loading ${modelKey} as "${identifier}"...`);
-  const loadRes = await runExec(
+  const loadedInstances = await listLoadedInstances(lmsPath);
+  const existingForId = loadedInstances.find((inst) => inst.identifier === identifier);
+  if (existingForId) {
+    if (existingForId.modelKey.toLowerCase() === modelKey.toLowerCase()) {
+      onProgress(`Model ${modelKey} is already loaded as "${identifier}".`, 100);
+      return modelKey;
+    }
+    onProgress(`Unloading previous "${identifier}" (${existingForId.modelKey})...`);
+    await runExec(lmsPath, ['unload', identifier], 30_000).catch(() => {});
+  }
+
+  onProgress(`Loading ${modelKey} as "${identifier}"...`, 0);
+  const loadRes = await runStreaming(
     lmsPath,
-    ['load', modelKey, '--identifier', identifier, '--auto', '--ttl', '1800', '--yes'],
+    buildLmsLoadArgs(modelKey, identifier, 1800),
+    (line) => {
+      const pct = parseDownloadProgress(line);
+      onProgress(`Loading ${modelKey}: ${line.slice(0, 100)}`, pct ?? undefined);
+    },
     180_000,
   );
-  if (loadRes.code !== 0 && !/already loaded/i.test(`${loadRes.stdout} ${loadRes.stderr}`)) {
-    throw new Error(`Failed to load model ${modelKey}: ${stripAnsi(loadRes.stderr || loadRes.stdout).trim()}`);
+  if (loadRes.code !== 0 && !/already loaded|already in use|already exists/i.test(loadRes.tail)) {
+    throw new Error(`Failed to load model ${modelKey}: ${stripAnsi(loadRes.tail).trim()}`);
   }
   return modelKey;
 }
@@ -572,32 +636,14 @@ export async function startLmStudioBackground(params: {
     if (params.visionModelKey) {
       await runExec(
         lmsPath,
-        [
-          'load',
-          params.visionModelKey,
-          '--identifier',
-          params.visionIdentifier ?? 'luxtax-vision',
-          '--auto',
-          '--ttl',
-          '1800',
-          '--yes',
-        ],
+        buildLmsLoadArgs(params.visionModelKey, params.visionIdentifier ?? 'luxtax-vision', 1800),
         120_000,
       );
     }
     if (params.textModelKey) {
       await runExec(
         lmsPath,
-        [
-          'load',
-          params.textModelKey,
-          '--identifier',
-          params.textIdentifier ?? 'luxtax-text',
-          '--auto',
-          '--ttl',
-          '1800',
-          '--yes',
-        ],
+        buildLmsLoadArgs(params.textModelKey, params.textIdentifier ?? 'luxtax-text', 1800),
         120_000,
       );
     }
