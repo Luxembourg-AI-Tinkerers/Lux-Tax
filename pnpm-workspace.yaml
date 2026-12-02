@@ -9,7 +9,7 @@ packages:
   - 'apps/mobile'
 allowBuilds:
   '@prisma/engines': true
-  argon2: true
+  argon2: false
   electron: true
   electron-winstaller: false
   esbuild: true
@@ -26,40 +26,13 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-x64-msvc@16.4.6'
   - next@16.4.6
   - tar@8.0.5
-# Patched versions for the transitive advisories Dependabot reported. Each entry
-# targets the exact copy that was vulnerable, so a parent that genuinely needs
-# an older major keeps its own copy. `pnpm audit` and `.tools/audit_vulns.mjs`
-# prove the result; any notes on resolved/open packages live in
-# docs/dependency-security.md.
+# Minimal upstream-blocked overrides only — each entry targets a transitive
+# dependency whose latest stable upstream parent has not released a fix yet:
+# - effect@3.20.0: pinned exact by @prisma/config@7.10.1 (Prisma 7 latest stable)
+# - minimatch@9/10 & tar: pinned by app-builder-lib@26.18.0 / @electron/universal@2.0.3
+#   (electron-builder 26 latest stable; v27 is still alpha)
 overrides:
-  '@fastify/static@10.1.4': 10.1.12
-  '@xmldom/xmldom@0.7.13': 0.9.12
-  cross-spawn@6.0.6: 6.0.7
-  cross-spawn@7.0.6: 7.1.0
-  deepmerge-ts@7.1.5: 8.0.2
   effect@3.20.0: 3.22.5
-  fast-uri@3.1.8: 3.1.9
-  fast-uri@4.2.1: 4.2.3
-  fastify@5.12.5: 5.12.8
-  glob@10.5.0: 14.0.6
-  handlebars@4.7.9: 4.7.10
-  image-size@1.2.1: 2.1.0
-  ip-address@10.7.2: 10.7.6
   minimatch@9.0.9: 11.0.9
   minimatch@10.2.6: 11.0.9
-  mysql2@3.15.3: 3.24.6
-  node-forge@1.4.3: 1.4.4
-  postcss@8.4.49: 8.5.32
-  postcss@8.5.23: 8.5.32
-  postcss@8.5.28: 8.5.32
-  qs@6.16.0: 6.17.1
-  sharp@0.35.4: 0.35.5
-  source-map-js@1.2.1: 1.2.2
-  sucrase@3.35.0: 3.35.1
   tar: 8.0.5
-  terser@5.51.2: 5.51.4
-  uuid@7.0.3: 11.1.1
-  uuid@8.3.2: 11.1.1
-  ws@6.2.6: 6.2.7
-  ws@7.5.13: 7.5.14
-  ws@8.22.2: 8.23.1

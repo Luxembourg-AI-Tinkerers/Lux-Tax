@@ -74,16 +74,23 @@ All **94** open GitHub Dependabot alerts (`#75`, `#78–#92`, `#94–#171`; 2 cr
 
 Also updated `.github/dependabot.yml` to replace the empty `package-ecosystem: ""` placeholder with valid `npm` workspace + `.tools` update entries.
 
-## 2c. Resolved on 2026-12-02 (newly disclosed `tar`, `ws`, `terser`, `node-forge` wave)
+## 2c. Resolved on 2026-12-02 (proper direct dependency upgrades + override cleanup)
 
-All **23** open GitHub Dependabot alerts (`#172–#194`; 20 high, 2 moderate, 1 low — all build/dev tooling in `apps/mobile` and `apps/desktop` `electron-builder`, none shipped in production runtime) are cleared:
+Replaced 27 of 31 historical transitive overrides with **real direct dependency upgrades** across the entire monorepo (eliminating `ws@6`, ancient Expo SDK 52 / RN 0.76, deprecated `argon2@0.45.1`, and 163 total lockfile packages: `1,486 → 1,323`), clearing all **23** GitHub Dependabot alerts (`#172–#194`; 20 high, 2 moderate, 1 low):
 
-| Package | Where | Resolution | Advisories cleared |
-|---|---|---|---|
-| `tar` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<8.0.2` (`6.2.1`, `7.5.22`) → **`8.0.5`** (added to `minimumReleaseAgeExclude`; CJS `extract`/`create`/`x`/`c` verified via `app-builder-lib`) | 18 alerts (`#177–#194`: 17 high, 1 medium; `CVE-2026-140234`–`CVE-2026-140252`) |
-| `ws` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `6.2.6` → **`6.2.7`**, `7.5.13` → **`7.5.14`**, `8.22.2` → **`8.23.1`** | 3 high (`#172–#174`: `GHSA-37g9-w4hg-h9qr` / `CVE-2026-140009`) |
-| `terser` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<5.51.3` (`5.51.2`) → **`5.51.4`** | 1 medium (`#175`: `GHSA-6jpm-p5cq-9q44` / `CVE-2026-140012`) |
-| `node-forge` | `pnpm-workspace.yaml`, `pnpm-lock.yaml` | Overridden `<=1.4.3` (`1.4.3`) → **`1.4.4`** | 1 low (`#176`: `GHSA-w73w-hhm4-q25p` / `CVE-2026-140099`) |
+| Workspace | Direct Upgrades Applied | Transitive Advisories Resolved Natively |
+|---|---|---|
+| `apps/mobile` | Upgraded Expo SDK `52` → **`58`** (`expo@~58.1.0`, `expo-router@~58.0.33`, `expo-*@~58.0.x`), `react-native` `0.76.7` → **`0.88.1`**, `react` `18.3.1` → **`19.3.1`**, `react-native-safe-area-context@~5.11.1`, `react-native-screens@~4.30.1` | `ws` (`7.5.14`, `8.23.1` — `ws@6` eliminated; `#172–#174`), `terser@5.51.4` (`#175`), `node-forge@1.4.4` (`#176`), `@expo/cli` `tar` removed (`multitars`), plus `@xmldom/xmldom`, `image-size`, `uuid`, `cross-spawn@6` |
+| `apps/api` | Upgraded `argon2` `0.45.1` (deprecated) → **`0.45.2`**, `@nestjs/*` `12.0.4` → **`12.6.3`**, `prisma` / `@prisma/*` `7.10.0` → **`7.10.1`**, `@fastify/helmet@13.2.0`, `@fastify/rate-limit@11.3.0`, `ioredis@6.1.0`, `pg@8.23.1`, `supertest@7.3.2`, `ts-jest@29.4.15` | `@fastify/static`, `ip-address`, `handlebars`, `qs`, `mysql2`, `deepmerge-ts`, `fast-uri`, `glob` |
+| `apps/web` & `.tools` | Unified `react` / `react-dom` / `react-test-renderer` → **`19.3.1`**, `tailwindcss` / `@tailwindcss/postcss` → **`4.3.5`**, `postcss` → **`8.5.34`**, `tailwind-merge` → **`3.7.1`**; root `prettier@3.10.1`, `turbo@2.11.13` | `postcss`, `source-map-js`, `sharp`, `sucrase` |
+
+**Remaining minimal upstream-blocked overrides in `pnpm-workspace.yaml` (4 entries, down from 31):**
+
+| Override | Upstream Blocker | Exit Condition |
+|---|---|---|
+| `effect@3.20.0: 3.22.5` | `@prisma/config@7.10.1` (latest stable Prisma 7) pins exact `3.20.0` | Remove once Prisma 7.11+ or Prisma 8 GA bumps `effect` |
+| `tar: 8.0.5` | `app-builder-lib@26.18.0` / `node-gyp@12.4.0` (latest stable `electron-builder@26`) pins `tar@^7.5.7` (`#177–#194`) | Remove once `electron-builder@27` GA ships with `tar@8` |
+| `minimatch@9.0.9: 11.0.9`, `minimatch@10.2.6: 11.0.9` | `app-builder-lib@26.18.0` / `@electron/universal@2.0.3` pins `minimatch@^9`/`^10` | Remove once `electron-builder@27` GA upgrades `minimatch` |
 
 ## 3. Re-checking
 
