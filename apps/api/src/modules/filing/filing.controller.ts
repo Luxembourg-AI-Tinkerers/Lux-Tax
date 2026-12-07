@@ -18,8 +18,21 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { importAssessmentSchema, createFilingRecordSchema, updateAssessmentFollowUpSchema } from '@luxtax/validation';
-import { ReturnVersionDto, ReturnVersionHistoryDto, FilingPackageDto, AssessmentDto, FilingRecordDto, HouseholdRole } from '@luxtax/contracts';
+import {
+  importAssessmentSchema,
+  createFilingRecordSchema,
+  updateAssessmentFollowUpSchema,
+  extractAssessmentBulletinSchema,
+} from '@luxtax/validation';
+import {
+  ReturnVersionDto,
+  ReturnVersionHistoryDto,
+  FilingPackageDto,
+  AssessmentDto,
+  FilingRecordDto,
+  ExtractedBulletinCandidateDto,
+  HouseholdRole,
+} from '@luxtax/contracts';
 import { FastifyRequest, FastifyReply } from 'fastify';
 
 @Controller('api/workspaces/:workspaceId')
@@ -64,6 +77,19 @@ export class FilingController {
       throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
     }
     return this.filingService.recordFiling(workspaceId, userId, parseResult.data, req.ip);
+  }
+
+  @Roles(HouseholdRole.PRIMARY_FILER, HouseholdRole.CO_FILER)
+  @Post('filing/assessment/extract')
+  async extractAssessmentBulletin(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Body() body: any,
+  ): Promise<ExtractedBulletinCandidateDto> {
+    const parseResult = extractAssessmentBulletinSchema.safeParse(body);
+    if (!parseResult.success) {
+      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+    }
+    return this.filingService.extractAssessmentBulletin(workspaceId, parseResult.data);
   }
 
   @Roles(HouseholdRole.PRIMARY_FILER, HouseholdRole.CO_FILER)

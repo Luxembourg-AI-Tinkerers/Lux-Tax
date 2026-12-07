@@ -191,3 +191,20 @@ export interface AssessmentDto {
   isFinal?: boolean;
   createdAt: string;
 }
+
+export interface ExtractAssessmentBulletinDto {
+  fileName: string;
+  mimeType: string;
+  fileContentBase64: string;
+}
+
+export interface ExtractedBulletinCandidateDto {
+  bulletinDate: string | null;
+  assessedTaxableIncome: string | null;
+  assessedTaxDue: string | null;
+  lineNotes: readonly string[];
+  confidence: number;
+  source: 'TEXT_LAYER' | 'EMBEDDED_TEXT' | 'PLAIN_TEXT' | 'VISION' | 'OCR' | 'NONE';
+  modelUsed: string;
+  reason: string | null;
+}

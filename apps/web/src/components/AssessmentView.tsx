@@ -11,6 +11,7 @@ import {
   Loader2,
   Lock,
   Save,
+  UploadCloud,
 } from 'lucide-react';
 import { HelpTip } from './HelpTip';
 import { apiClient } from '../lib/api';
@@ -18,6 +19,7 @@ import { formatEuro } from '../lib/money';
 import {
   AssessmentDto,
   CreateFilingRecordDto,
+  ExtractedBulletinCandidateDto,
   FilingRecordDto,
   FilingRoute,
   TaxYearWorkspaceDto,
@@ -45,6 +47,16 @@ function todayIsoDate(): string {
 /** The API returns ISO instants; a date input only accepts the calendar day. */
 function toDateInputValue(value?: string | null): string {
   return value ? value.slice(0, 10) : '';
+}
+
+function inferBulletinMimeType(file: File): string {
+  if (file.type) return file.type;
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'text/plain';
 }
 
 function getDeadlineStatus(isoDate: string): { label: string; tone: 'success' | 'warning' | 'danger' } | null {
@@ -75,6 +87,8 @@ export function AssessmentView({
   const [assessedIncome, setAssessedIncome] = useState('');
   const [assessedTax, setAssessedTax] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [extractingBulletin, setExtractingBulletin] = useState(false);
+  const [bulletinExtraction, setBulletinExtraction] = useState<ExtractedBulletinCandidateDto | null>(null);
   const [rollingOver, setRollingOver] = useState(false);
   const [showRolloverConfirm, setShowRolloverConfirm] = useState(false);
   const [feedback, setFeedback] = useState<ToastMessage | null>(null);
@@ -118,8 +132,52 @@ export function AssessmentView({
   useEffect(() => {
     setAssessment(null);
     setFilingRecord(null);
+    setBulletinExtraction(null);
     void loadAssessment();
   }, [workspace.id]);
+
+  const handleBulletinFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || extractingBulletin) return;
+
+    setExtractingBulletin(true);
+    setBulletinExtraction(null);
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setExtractingBulletin(false);
+      showFeedback('error', 'Failed to read the selected bulletin file.');
+    };
+    reader.onload = async () => {
+      const raw = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = raw.indexOf(',');
+      const base64 = commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw;
+
+      const res = await apiClient.extractAssessmentBulletin(workspace.id, {
+        fileName: file.name,
+        mimeType: inferBulletinMimeType(file),
+        fileContentBase64: base64,
+      });
+      setExtractingBulletin(false);
+
+      if (res.error) {
+        showFeedback('error', res.error);
+      } else if (res.data) {
+        setBulletinExtraction(res.data);
+        if (res.data.bulletinDate !== null) {
+          setBulletinDate(res.data.bulletinDate);
+        }
+        if (res.data.assessedTaxableIncome !== null) {
+          setAssessedIncome(res.data.assessedTaxableIncome);
+        }
+        if (res.data.assessedTaxDue !== null) {
+          setAssessedTax(res.data.assessedTaxDue);
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -459,9 +517,71 @@ export function AssessmentView({
         <h3 className="text-base font-bold text-zinc-950 dark:text-zinc-50">
           Import ACD Tax Assessment Notice (Bulletin d&apos;imposition)
         </h3>
-        <p className="mt-1 mb-6 text-xs text-zinc-500 dark:text-zinc-400">
+        <p className="mt-1 mb-4 text-xs text-zinc-500 dark:text-zinc-400">
           Compare the official tax assessment received from the Administration des contributions directes against your filed declaration.
         </p>
+
+        <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 sm:flex-row sm:items-center dark:border-zinc-800 dark:bg-zinc-900/50">
+          <div className="text-xs text-zinc-600 dark:text-zinc-300">
+            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+              Auto-fill from ACD Bulletin (PDF / Image)
+            </p>
+            <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+              Pre-fills the notice date, taxable income, and tax due below for your review before importing.
+            </p>
+          </div>
+          <label
+            htmlFor="assessment-bulletin-upload"
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 shadow-2xs transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 ${
+              extractingBulletin ? 'pointer-events-none opacity-60' : ''
+            }`}
+          >
+            {extractingBulletin ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>
+              {extractingBulletin
+                ? 'Reading ACD Bulletin...'
+                : 'Auto-fill from ACD Bulletin (PDF / Image)'}
+            </span>
+            <input
+              id="assessment-bulletin-upload"
+              type="file"
+              accept=".pdf,application/pdf,image/png,image/jpeg,image/webp,text/plain,.txt"
+              disabled={extractingBulletin}
+              onChange={handleBulletinFileChange}
+              className="sr-only"
+            />
+          </label>
+        </div>
+
+        {bulletinExtraction && (
+          <div
+            role="status"
+            className={`mb-5 rounded-xl border p-3.5 text-xs ${
+              bulletinExtraction.source === 'NONE' || bulletinExtraction.reason
+                ? 'border-amber-200 bg-amber-50/80 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-100'
+                : 'border-indigo-200 bg-indigo-50/70 text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/35 dark:text-indigo-100'
+            }`}
+          >
+            <p className="font-bold">
+              Source: {bulletinExtraction.source} · Model: {bulletinExtraction.modelUsed}
+            </p>
+            <p className="mt-1">
+              {bulletinExtraction.reason ??
+                'Candidate figures pre-filled below. Review each field carefully before clicking Import & Compare Assessment.'}
+            </p>
+            {bulletinExtraction.lineNotes.length > 0 && (
+              <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] opacity-90">
+                {bulletinExtraction.lineNotes.slice(0, 3).map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleImport} className="grid gap-4 sm:grid-cols-3">
           <div>

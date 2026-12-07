@@ -51,6 +51,8 @@ import {
   FilingRecordDto,
   CreateFilingRecordDto,
   UpdateAssessmentFollowUpDto,
+  ExtractAssessmentBulletinDto,
+  ExtractedBulletinCandidateDto,
 } from '@luxtax/contracts';
 
 export interface ApiClientConfig {
@@ -461,6 +463,17 @@ export class LuxTaxApiClient {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  }
+
+  /** Pre-fills assessment fields from an uploaded ACD Bulletin without persisting a row. */
+  async extractAssessmentBulletin(workspaceId: string, body: ExtractAssessmentBulletinDto) {
+    return this.request<ExtractedBulletinCandidateDto>(
+      `/api/workspaces/${workspaceId}/filing/assessment/extract`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    );
   }
 
   async rolloverToNextYear(workspaceId: string) {

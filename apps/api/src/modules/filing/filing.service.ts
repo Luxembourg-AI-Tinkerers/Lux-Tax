@@ -3,6 +3,8 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertFilingYearAllowed, FilingPackageNotAllowedError } from './filing-year-guard';
@@ -32,8 +34,9 @@ import {
   AssessmentComparisonDiscrepancy,
   NotificationSeverity,
   NotificationType,
+  ExtractedBulletinCandidateDto,
 } from '@luxtax/contracts';
-import { ImportAssessmentInput } from '@luxtax/validation';
+import { ImportAssessmentInput, ExtractAssessmentBulletinInput } from '@luxtax/validation';
 import * as crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import {
@@ -59,6 +62,7 @@ import {
   RD_WITHHOLDING_CREDIT,
   RENTAL_CHARGES_DEDUCTION,
 } from './form100-fact-lines';
+import { BulletinExtractorService } from './bulletin-extractor.service';
 
 /**
  * The approval rule shared by `approveReturn` and `recordFiling`: a joint
@@ -102,7 +106,14 @@ export class FilingService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly bulletinExtractor?: BulletinExtractorService,
   ) {}
+
+  static {
+    if (typeof (Reflect as { getOwnMetadata?: unknown }).getOwnMetadata === 'function') {
+      (Optional() as ParameterDecorator)(FilingService, undefined, 3);
+    }
+  }
 
   async approveReturn(
     workspaceId: string,
@@ -1610,6 +1621,30 @@ export class FilingService {
     if (!assessment) return null;
 
     return this.toAssessmentDto(assessment);
+  }
+
+  /**
+   * Extracts candidate bulletin values to pre-fill the UI without persisting
+   * any Assessment row or mutating workspace state (Principle 4).
+   */
+  async extractAssessmentBulletin(
+    workspaceId: string,
+    input: ExtractAssessmentBulletinInput,
+  ): Promise<ExtractedBulletinCandidateDto> {
+    const workspace = await this.prisma.taxYearWorkspace.findUnique({
+      where: { id: workspaceId },
+      select: { id: true },
+    });
+
+    if (!workspace) {
+      throw new NotFoundException('Workspace not found');
+    }
+
+    if (!this.bulletinExtractor) {
+      throw new ServiceUnavailableException('Bulletin extraction service is not configured');
+    }
+
+    return this.bulletinExtractor.extractBulletin(input);
   }
 
   /**

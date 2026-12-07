@@ -1,9 +1,12 @@
 import {
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReturnApprovalsService } from '../filing/return-approvals.service';
+import { MissingInfoAdvisorService } from './missing-info-advisor.service';
 import {
   QuestionnaireAnswersDto,
   ReadinessDetailsDto,
@@ -15,10 +18,19 @@ import { QuestionnaireInput } from '@luxtax/validation';
 
 @Injectable()
 export class QuestionnaireService {
+  private readonly logger = new Logger(QuestionnaireService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly returnApprovals: ReturnApprovalsService,
+    private readonly missingInfoAdvisor?: MissingInfoAdvisorService,
   ) {}
+
+  static {
+    if (typeof (Reflect as { getOwnMetadata?: unknown }).getOwnMetadata === 'function') {
+      (Optional() as ParameterDecorator)(QuestionnaireService, undefined, 2);
+    }
+  }
 
   async getProfileAndTasks(workspaceId: string): Promise<{
     answers: QuestionnaireAnswersDto;
@@ -215,6 +227,59 @@ export class QuestionnaireService {
         description:
           'You are filing as married. Send an invitation to your spouse so they can review and approve the joint return.',
       });
+    }
+
+    // 5. Optional redacted AI advisory suggestions (INFO-only, never alters completionScore)
+    if (this.missingInfoAdvisor) {
+      try {
+        const existingTypes = Array.from(
+          new Set([...resolvedTypes, ...tasksToCreate.map((t) => t.taskType)]),
+        );
+        const confirmedCategories = Array.from(
+          new Set(workspace.confirmedFacts.map((f) => String(f.category))),
+        );
+        const suggestions = await this.missingInfoAdvisor.suggestAdvisoryTasks(
+          {
+            taxYear: workspace.taxYear,
+            taxClass: workspace.taxClass ?? 'UNRESOLVED',
+            residenceStatus: workspace.residenceStatus,
+            maritalStatus: answers.maritalStatus,
+            householdMembersCount: workspace.household.members.length,
+            childrenCount: answers.childrenCount,
+            flags: {
+              hasEmploymentIncome: Boolean(answers.hasEmploymentIncome),
+              hasPensionIncome: Boolean(answers.hasPensionIncome),
+              hasPrimaryResidenceMortgage: Boolean(answers.hasPrimaryResidenceMortgage),
+              hasLifeInsuranceOrPensionPlan: Boolean(answers.hasLifeInsuranceOrPensionPlan),
+              hasPensionSavingsContract: Boolean(answers.hasPensionSavingsContract),
+              hasSavingsHousingContract: Boolean(answers.hasSavingsHousingContract),
+              hasDonations: Boolean(answers.hasDonations),
+              hasFreelanceIncome: Boolean(answers.hasFreelanceIncome),
+            },
+            confirmedCategories,
+            unconfirmedExtractedCount: workspace.extractedFacts.length,
+            existingTaskTypes: existingTypes,
+          },
+          `return.missing_information:${workspace.id}:${workspace.taxYear}`,
+        );
+
+        const seenTaskTypes = new Set<string>(existingTypes);
+        for (const suggestion of suggestions) {
+          if (seenTaskTypes.has(suggestion.taskType)) continue;
+          seenTaskTypes.add(suggestion.taskType);
+          tasksToCreate.push({
+            taskType: suggestion.taskType,
+            severity: TaskSeverity.INFO,
+            title: suggestion.title,
+            description: suggestion.description,
+            relatedDocumentType: suggestion.relatedDocumentType,
+          });
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Advisory missing-info suggestions skipped: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
 
     // Persist tasks

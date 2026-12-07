@@ -43,7 +43,14 @@ export const updateAssessmentFollowUpSchema = z.object({
   isFinal: z.boolean().optional(),
 });
 
+export const extractAssessmentBulletinSchema = z.object({
+  fileName: z.string().min(1).max(255),
+  mimeType: z.string().min(1).max(100),
+  fileContentBase64: z.string().min(1),
+});
+
 export type ApproveReturnInput = z.infer<typeof approveReturnSchema>;
 export type ImportAssessmentInput = z.infer<typeof importAssessmentSchema>;
 export type CreateFilingRecordInput = z.infer<typeof createFilingRecordSchema>;
 export type UpdateAssessmentFollowUpInput = z.infer<typeof updateAssessmentFollowUpSchema>;
+export type ExtractAssessmentBulletinInput = z.infer<typeof extractAssessmentBulletinSchema>;
