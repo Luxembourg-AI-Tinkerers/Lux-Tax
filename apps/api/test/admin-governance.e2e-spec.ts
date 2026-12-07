@@ -189,9 +189,16 @@ describe('Admin Governance & Model Registry (e2e)', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(Array.isArray(body)).toBe(true);
-    expect(body.some((m: any) => m.modelIdentifier.includes('docling'))).toBe(true);
-    expect(body.some((m: any) => m.modelIdentifier.includes('qwen'))).toBe(true);
-    expect(body.every((m: any) => m.healthy === true)).toBe(true);
+    const ruleParser = body.find((m: any) => m.id === 'builtin-rule-parser');
+    const tesseract = body.find((m: any) => m.id === 'builtin-tesseract-ocr');
+    expect(ruleParser).toBeDefined();
+    expect(ruleParser.modelIdentifier).toBe('local-rule-parser-v1');
+    expect(ruleParser.healthy).toBe(true);
+    expect(ruleParser.runtimeKind).toBe('IN_PROCESS');
+    expect(tesseract).toBeDefined();
+    expect(tesseract.modelIdentifier).toBe('tesseract-cli');
+    expect(tesseract.runtimeKind).toBe('IN_PROCESS');
+    expect(typeof tesseract.healthy).toBe('boolean');
   });
 
   it('GET /api/admin/model-routes returns active task routes with fallbacks', async () => {
@@ -304,6 +311,7 @@ describe('Admin Governance & Model Registry (e2e)', () => {
       const found = models.find((m: any) => m.id === createdModelId);
       expect(found).toBeDefined();
       expect(found.isCustom).toBe(true);
+      expect(found.runtimeKind).toBe('HTTP_ENDPOINT');
       expect(found.modelIdentifier).toBe('mistral-large-latest');
     });
 
@@ -332,7 +340,7 @@ describe('Admin Governance & Model Registry (e2e)', () => {
         headers: { authorization: `Bearer ${accessToken}` },
         payload: {
           primaryModelId: createdModelId,
-          fallbackModelIds: ['mdl-docling-v2'],
+          fallbackModelIds: ['builtin-rule-parser'],
           activeRolloutPercentage: 75,
         },
       });
@@ -340,7 +348,7 @@ describe('Admin Governance & Model Registry (e2e)', () => {
       expect(res.statusCode).toBe(200);
       const updatedRoute = JSON.parse(res.payload);
       expect(updatedRoute.primaryModelId).toBe(createdModelId);
-      expect(updatedRoute.fallbackModelIds).toContain('mdl-docling-v2');
+      expect(updatedRoute.fallbackModelIds).toContain('builtin-rule-parser');
       expect(updatedRoute.activeRolloutPercentage).toBe(75);
     });
 
@@ -363,8 +371,8 @@ describe('Admin Governance & Model Registry (e2e)', () => {
         url: '/api/admin/model-routes/route-salary-cert',
         headers: { authorization: `Bearer ${accessToken}` },
         payload: {
-          primaryModelId: 'mdl-docling-v2',
-          fallbackModelIds: ['mdl-qwen35-4b'],
+          primaryModelId: 'builtin-rule-parser',
+          fallbackModelIds: [],
           activeRolloutPercentage: 100,
         },
       });

@@ -18,7 +18,7 @@ describe('Model route data-class policy (M3)', () => {
   test('a CUSTOMER_DOCUMENT route requires a model that permits it', () => {
     assert.strictEqual(
       routeDataClassViolation(documentRoute, {
-        modelId: 'mdl-docling-v2',
+        modelId: 'builtin-rule-parser',
         permittedDataClass: 'CUSTOMER_DOCUMENT',
         role: 'primary',
       }),
@@ -53,7 +53,7 @@ describe('Model route data-class policy (M3)', () => {
   test('a narrower REDACTED_CUSTOMER fallback stays allowed — the seeded registry relies on it', () => {
     assert.strictEqual(
       routeDataClassViolation(documentRoute, {
-        modelId: 'mdl-qwen35-4b',
+        modelId: 'mdl-redacted-extractor',
         permittedDataClass: 'REDACTED_CUSTOMER',
         role: 'fallback',
       }),
@@ -86,7 +86,7 @@ describe('Model route data-class policy (M3)', () => {
 
     const unknownRoute = routeDataClassViolation(
       { taskName: 'document.extract.unknown', maxDataClass: 'EVERYTHING' },
-      { modelId: 'mdl-docling-v2', permittedDataClass: 'CUSTOMER_DOCUMENT', role: 'primary' },
+      { modelId: 'builtin-rule-parser', permittedDataClass: 'CUSTOMER_DOCUMENT', role: 'primary' },
     );
     assert.ok(unknownRoute);
     assert.match(unknownRoute as string, /unknown data class/);

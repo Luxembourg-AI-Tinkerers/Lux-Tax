@@ -6,6 +6,12 @@ import {
   type BootstrapSeedPayload,
   type SetupAccountPreset,
 } from '@luxtax/validation';
+import {
+  BUILTIN_RULE_PARSER_ID,
+  BUILTIN_TESSERACT_OCR_ID,
+  DEFAULT_BUILT_IN_ROUTES,
+  migrateLegacyAiRoutes,
+} from '../modules/admin/builtin-engines';
 
 export { bootstrapSeedSchema, type BootstrapSeedPayload, type SetupAccountPreset };
 
@@ -34,85 +40,7 @@ export interface BootstrapSeedResult {
   readonly demoDataSeeded: boolean;
 }
 
-const DEFAULT_AI_ROUTES = [
-  {
-    id: 'route-salary-cert',
-    taskName: 'document.extract.salary_certificate',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'salary-cert-v2.0',
-    outputSchemaVersion: 'schema-salary-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-mortgage-interest',
-    taskName: 'document.extract.mortgage_certificate',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'mortgage-cert-v1.4',
-    outputSchemaVersion: 'schema-mortgage-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-receipt-ocr',
-    taskName: 'document.ocr.receipt_scan',
-    primaryModelId: 'mdl-paddle-v3',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'ocr-v1.0',
-    outputSchemaVersion: 'schema-receipt-v1',
-    timeoutMs: 15000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-missing-info',
-    taskName: 'return.missing_information',
-    primaryModelId: 'mdl-qwen35-4b',
-    fallbackModelIds: [],
-    promptVersion: 'missing-info-v1.2',
-    outputSchemaVersion: 'schema-tasks-v1',
-    timeoutMs: 5000,
-    maxDataClass: 'REDACTED_CUSTOMER',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-assessment-diff',
-    taskName: 'assessment.compare_bulletin',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'assessment-v1.0',
-    outputSchemaVersion: 'schema-assessment-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-freelance-invoice',
-    taskName: 'document.extract.freelance_invoice',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'freelance-inv-v1.0',
-    outputSchemaVersion: 'schema-freelance-v1',
-    timeoutMs: 12000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-business-expense',
-    taskName: 'document.extract.business_expense',
-    primaryModelId: 'mdl-paddle-v3',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'expense-v1.0',
-    outputSchemaVersion: 'schema-expense-v1',
-    timeoutMs: 12000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-] as const;
+const DEFAULT_AI_ROUTES = DEFAULT_BUILT_IN_ROUTES;
 
 export async function hashSeedPassword(password: string): Promise<string> {
   return argon2.hash(password, {
@@ -405,6 +333,8 @@ async function seedAiGovernance(
     );
   }
 
+  await migrateLegacyAiRoutes(prisma);
+
   if (!lmStudio?.enabled) return false;
 
   const visionCapabilities = lmStudio.textModelId ? ['VISION'] : ['TEXT', 'VISION'];
@@ -466,7 +396,7 @@ async function seedAiGovernance(
            updated_at = NOW()
        WHERE task_name = $4;`,
       'mdl-lmstudio-vision',
-      JSON.stringify(['mdl-paddle-v3']),
+      JSON.stringify([BUILTIN_TESSERACT_OCR_ID]),
       lmStudio.timeoutMs,
       taskName,
     );
@@ -487,7 +417,7 @@ async function seedAiGovernance(
            updated_at = NOW()
        WHERE task_name = $4;`,
       textRouteModelId,
-      JSON.stringify(['mdl-docling-v2']),
+      JSON.stringify([BUILTIN_RULE_PARSER_ID]),
       lmStudio.timeoutMs,
       taskName,
     );

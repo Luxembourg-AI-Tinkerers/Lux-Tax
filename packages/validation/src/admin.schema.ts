@@ -44,7 +44,7 @@ export const updateModelRouteSchema = z.object({
   fallbackModelIds: z.array(z.string()).default([]),
   promptVersion: z.string().optional(),
   outputSchemaVersion: z.string().optional(),
-  timeoutMs: z.number().int().min(500).max(60000).optional(),
+  timeoutMs: z.number().int().min(500).max(180000).optional(),
   maxDataClass: z.string().optional(),
   activeRolloutPercentage: z.number().int().min(0).max(100).optional(),
 });

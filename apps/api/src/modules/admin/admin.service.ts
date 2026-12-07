@@ -32,6 +32,11 @@ import {
   type RouteModelRef,
   type RouteModelRole,
 } from './data-class-policy';
+import {
+  DEFAULT_BUILT_IN_ROUTES,
+  getBuiltInEngines,
+  migrateLegacyAiRoutes,
+} from './builtin-engines';
 
 /** Shown for an encrypted key: the plaintext never leaves the call path. */
 const MASKED_API_KEY = '••••••••';
@@ -98,136 +103,7 @@ function encryptForStorage(plaintext: string): string {
   }
 }
 
-const BUILT_IN_MODELS: readonly ModelDefinitionDto[] = [
-  {
-    id: 'mdl-docling-v2',
-    displayName: 'Docling Document Parser',
-    providerType: 'LOCAL',
-    modelIdentifier: 'docling-parser-v2.1',
-    capabilities: ['TEXT'],
-    permittedDataClass: 'CUSTOMER_DOCUMENT',
-    hostingRegion: 'EU_LOCAL',
-    status: 'ACTIVE',
-    healthy: true,
-    isCustom: false,
-  },
-  {
-    id: 'mdl-paddle-v3',
-    displayName: 'PaddleOCR Layout & Scans',
-    providerType: 'LOCAL',
-    modelIdentifier: 'pp-structure-v3',
-    capabilities: ['TEXT', 'VISION'],
-    permittedDataClass: 'CUSTOMER_DOCUMENT',
-    hostingRegion: 'EU_LOCAL',
-    status: 'ACTIVE',
-    healthy: true,
-    isCustom: false,
-  },
-  {
-    id: 'mdl-qwen35-4b',
-    displayName: 'Qwen3.5-4B Narrow Field Extractor',
-    providerType: 'LOCAL',
-    modelIdentifier: 'qwen3.5-4b-instruct-q4',
-    capabilities: ['TEXT'],
-    permittedDataClass: 'REDACTED_CUSTOMER',
-    hostingRegion: 'EU_LOCAL',
-    status: 'ACTIVE',
-    healthy: true,
-    isCustom: false,
-  },
-  {
-    id: 'mdl-qwen3-vl-4b',
-    displayName: 'Qwen3-VL-4B Vision Specialist',
-    providerType: 'PRIVATE_CLOUD',
-    modelIdentifier: 'qwen3-vl-4b-instruct',
-    capabilities: ['VISION'],
-    permittedDataClass: 'CUSTOMER_DOCUMENT',
-    hostingRegion: 'EU_WEST',
-    status: 'ACTIVE',
-    healthy: true,
-    isCustom: false,
-  },
-];
-
-const DEFAULT_ROUTES: readonly ModelRouteDto[] = [
-  {
-    id: 'route-salary-cert',
-    taskName: 'document.extract.salary_certificate',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'salary-cert-v2.0',
-    outputSchemaVersion: 'schema-salary-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-mortgage-interest',
-    taskName: 'document.extract.mortgage_certificate',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'mortgage-cert-v1.4',
-    outputSchemaVersion: 'schema-mortgage-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-receipt-ocr',
-    taskName: 'document.ocr.receipt_scan',
-    primaryModelId: 'mdl-paddle-v3',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'ocr-v1.0',
-    outputSchemaVersion: 'schema-receipt-v1',
-    timeoutMs: 15000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-missing-info',
-    taskName: 'return.missing_information',
-    primaryModelId: 'mdl-qwen35-4b',
-    fallbackModelIds: [],
-    promptVersion: 'missing-info-v1.2',
-    outputSchemaVersion: 'schema-tasks-v1',
-    timeoutMs: 5000,
-    maxDataClass: 'REDACTED_CUSTOMER',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-assessment-diff',
-    taskName: 'assessment.compare_bulletin',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen35-4b'],
-    promptVersion: 'assessment-v1.0',
-    outputSchemaVersion: 'schema-assessment-v1',
-    timeoutMs: 8000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-freelance-invoice',
-    taskName: 'document.extract.freelance_invoice',
-    primaryModelId: 'mdl-docling-v2',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'freelance-inv-v1.0',
-    outputSchemaVersion: 'schema-freelance-v1',
-    timeoutMs: 12000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-  {
-    id: 'route-business-expense',
-    taskName: 'document.extract.business_expense',
-    primaryModelId: 'mdl-paddle-v3',
-    fallbackModelIds: ['mdl-qwen3-vl-4b'],
-    promptVersion: 'expense-v1.0',
-    outputSchemaVersion: 'schema-expense-v1',
-    timeoutMs: 12000,
-    maxDataClass: 'CUSTOMER_DOCUMENT',
-    activeRolloutPercentage: 100,
-  },
-];
+const DEFAULT_ROUTES: readonly ModelRouteDto[] = DEFAULT_BUILT_IN_ROUTES;
 
 @Injectable()
 export class AdminService implements OnModuleInit {
@@ -312,6 +188,8 @@ export class AdminService implements OnModuleInit {
           );
         }
       }
+
+      await migrateLegacyAiRoutes(this.prisma);
     } catch (err) {
       console.error('Failed to initialize AI governance tables in PostgreSQL:', err);
     }
@@ -328,14 +206,14 @@ export class AdminService implements OnModuleInit {
       this.prisma
         .$queryRawUnsafe<any[]>('SELECT COUNT(*) as count FROM custom_ai_routes;')
         .then((r) => Number(r[0]?.count || 0))
-        .catch(() => 5),
+        .catch(() => DEFAULT_ROUTES.length),
     ]);
 
     return {
       serviceHealth: 'HEALTHY',
       activeTaxYears: filingReadyTaxYears(),
-      registeredModelsCount: BUILT_IN_MODELS.length + customModelsCount,
-      activeRoutesCount: routesCount > 0 ? routesCount : 5,
+      registeredModelsCount: getBuiltInEngines().length + customModelsCount,
+      activeRoutesCount: routesCount > 0 ? routesCount : DEFAULT_ROUTES.length,
       totalWorkspaces: workspacesCount,
       totalAuditEvents: auditCount,
     };
@@ -430,14 +308,15 @@ export class AdminService implements OnModuleInit {
         endpointUrl: row.endpoint_url || undefined,
         apiKeyMasked: maskStoredApiKey(row.api_key),
         isCustom: true,
+        runtimeKind: 'HTTP_ENDPOINT',
         latencyMs: row.latency_ms || undefined,
         lastTestedAt: row.last_tested_at ? new Date(row.last_tested_at).toISOString() : undefined,
       }));
 
-      return [...BUILT_IN_MODELS, ...customModels];
+      return [...getBuiltInEngines(), ...customModels];
     } catch (err) {
       console.warn('Error reading custom_ai_models, returning built-in models:', err);
-      return BUILT_IN_MODELS;
+      return getBuiltInEngines();
     }
   }
 
@@ -612,9 +491,9 @@ export class AdminService implements OnModuleInit {
     actorId: string,
     actorEmail?: string
   ): Promise<{ success: boolean; message: string }> {
-    const isBuiltIn = BUILT_IN_MODELS.some((m) => m.id === id);
+    const isBuiltIn = getBuiltInEngines().some((m) => m.id === id);
     if (isBuiltIn) {
-      throw new BadRequestException('Built-in system models cannot be deleted. You can set their status to DISABLED instead.');
+      throw new BadRequestException('Built-in local engines cannot be deleted.');
     }
 
     const assignedRoutes = await this.prisma.$queryRawUnsafe<any[]>(

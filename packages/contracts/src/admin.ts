@@ -38,6 +38,8 @@ export interface ModelDefinitionDto {
   readonly endpointUrl?: string;
   readonly apiKeyMasked?: string;
   readonly isCustom?: boolean;
+  readonly runtimeKind?: 'IN_PROCESS' | 'HTTP_ENDPOINT';
+  readonly statusDetail?: string;
   readonly latencyMs?: number;
   readonly lastTestedAt?: string;
 }

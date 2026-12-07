@@ -30,6 +30,15 @@ class FakePrisma {
   constructor(private readonly routes: readonly any[] = [], private readonly models: readonly any[] = []) {}
 
   async $queryRawUnsafe(sql: string, ...params: unknown[]): Promise<any[]> {
+    if (sql.includes('to_regclass')) {
+      return [{ models: 'custom_ai_models', routes: 'custom_ai_routes' }];
+    }
+    if (sql.includes('COUNT(*)') && sql.includes('FROM custom_ai_routes')) {
+      return [{ count: String(this.routes.length) }];
+    }
+    if (sql.includes('COUNT(*)') && sql.includes('FROM custom_ai_models')) {
+      return [{ count: String(this.models.length) }];
+    }
     if (sql.includes('FROM custom_ai_routes')) return [...this.routes];
     if (sql.includes('FROM custom_ai_models')) {
       if (sql.includes('WHERE id =')) {
@@ -45,7 +54,8 @@ class FakePrisma {
     return 1;
   }
 
-  readonly auditEvent = { create: async () => ({}) };
+  readonly taxYearWorkspace = { count: async () => 2 };
+  readonly auditEvent = { count: async () => 3, create: async () => ({}) };
 
   get inserts(): Executed[] {
     return this.executed.filter((entry) => entry.sql.includes('INSERT INTO'));
@@ -59,13 +69,27 @@ class FakePrisma {
 const documentRouteRow = {
   id: 'route-salary-cert',
   task_name: 'document.extract.salary_certificate',
-  primary_model_id: 'mdl-docling-v2',
+  primary_model_id: 'builtin-rule-parser',
   fallback_model_ids: '[]',
   prompt_version: 'salary-cert-v2.0',
   output_schema_version: 'schema-salary-v1',
   timeout_ms: 8000,
   max_data_class: 'CUSTOMER_DOCUMENT',
   active_rollout_percentage: 100,
+};
+
+const redactedModelRow = {
+  id: 'mdl-redacted-extractor',
+  display_name: 'Redacted Field Extractor',
+  provider_type: 'PRIVATE_CLOUD',
+  model_identifier: 'redacted-extractor-v1',
+  endpoint_url: 'https://models.example.com/v1',
+  api_key: null,
+  capabilities: '["TEXT"]',
+  permitted_data_class: 'REDACTED_CUSTOMER',
+  hosting_region: 'EU_WEST',
+  status: 'ACTIVE',
+  healthy: true,
 };
 
 const publicModelRow = {
@@ -159,18 +183,18 @@ describe('Admin service guards (M1/M2/M3 wiring)', () => {
   });
 
   test('M3: the shipped document-route shape (document primary, redacted fallback) is accepted', async () => {
-    const prisma = new FakePrisma([documentRouteRow]);
+    const prisma = new FakePrisma([documentRouteRow], [redactedModelRow]);
     const service = new AdminService(prisma as any);
 
     const route = await service.updateModelRoute(
       'route-salary-cert',
-      { primaryModelId: 'mdl-docling-v2', fallbackModelIds: ['mdl-qwen35-4b'] },
+      { primaryModelId: 'builtin-rule-parser', fallbackModelIds: ['mdl-redacted-extractor'] },
       'admin-1',
     );
 
-    assert.strictEqual(route.primaryModelId, 'mdl-docling-v2');
+    assert.strictEqual(route.primaryModelId, 'builtin-rule-parser');
     assert.strictEqual(prisma.routeUpdates.length, 1);
-    assert.strictEqual(prisma.routeUpdates[0].params[1], JSON.stringify(['mdl-qwen35-4b']));
+    assert.strictEqual(prisma.routeUpdates[0].params[1], JSON.stringify(['mdl-redacted-extractor']));
   });
 
   test('M3: an unknown model id is rejected instead of being written', async () => {
@@ -277,5 +301,56 @@ describe('Admin service guards (M1/M2/M3 wiring)', () => {
     assert.strictEqual(result.statusCode, 400);
     assert.match(result.message, /different origin/i);
     assert.strictEqual(prisma.fetchCalls, 0);
+  });
+
+  test('initDatabase migrates legacy placeholder routes while leaving real routes untouched', async () => {
+    const legacySalaryRoute = {
+      id: 'route-salary-cert',
+      task_name: 'document.extract.salary_certificate',
+      primary_model_id: 'mdl-docling-v2',
+      fallback_model_ids: '["mdl-qwen35-4b"]',
+    };
+    const realLmStudioReceiptRoute = {
+      id: 'route-receipt-ocr',
+      task_name: 'document.ocr.receipt_scan',
+      primary_model_id: 'mdl-lmstudio-vision',
+      fallback_model_ids: '["builtin-tesseract-ocr"]',
+    };
+    const prisma = new FakePrisma([legacySalaryRoute, realLmStudioReceiptRoute]);
+    const service = new AdminService(prisma as any);
+
+    await service.initDatabase();
+
+    assert.strictEqual(prisma.routeUpdates.length, 1);
+    assert.deepStrictEqual(prisma.routeUpdates[0].params, [
+      'builtin-rule-parser',
+      JSON.stringify([]),
+      'route-salary-cert',
+    ]);
+  });
+
+  test('getModels marks built-ins IN_PROCESS and custom rows HTTP_ENDPOINT, deleteModel blocks built-ins, and getOverview counts accurately', async () => {
+    const prisma = new FakePrisma([], [publicModelRow]);
+    const service = new AdminService(prisma as any);
+
+    const models = await service.getModels();
+    assert.strictEqual(models.length, 3);
+    assert.strictEqual(models[0].id, 'builtin-rule-parser');
+    assert.strictEqual(models[0].runtimeKind, 'IN_PROCESS');
+    assert.strictEqual(models[1].id, 'builtin-tesseract-ocr');
+    assert.strictEqual(models[1].runtimeKind, 'IN_PROCESS');
+    assert.strictEqual(models[2].id, 'mdl-public-model');
+    assert.strictEqual(models[2].runtimeKind, 'HTTP_ENDPOINT');
+
+    const overview = await service.getOverview();
+    assert.strictEqual(overview.registeredModelsCount, 3);
+    assert.strictEqual(overview.activeRoutesCount, 7);
+
+    await assert.rejects(
+      () => service.deleteModel('builtin-rule-parser', 'admin-1'),
+      (err: unknown) =>
+        err instanceof BadRequestException &&
+        (err as Error).message === 'Built-in local engines cannot be deleted.',
+    );
   });
 });

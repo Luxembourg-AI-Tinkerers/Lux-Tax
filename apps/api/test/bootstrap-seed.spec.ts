@@ -6,7 +6,7 @@ import {
   type BootstrapSeedPayload,
 } from '../src/prisma/bootstrap-seed';
 
-function createMockPrisma() {
+function createMockPrisma(existingRoutes: readonly any[] = []) {
   const users = new Map<string, any>();
   const profiles = new Map<string, any>();
   const households = new Map<string, any>();
@@ -110,7 +110,12 @@ function createMockPrisma() {
       rawCalls.push({ sql, params });
       return 1;
     },
-    $queryRawUnsafe: async () => [{ count: '0' }],
+    $queryRawUnsafe: async (sql: string) => {
+      if (sql.includes('FROM custom_ai_routes')) {
+        return [...existingRoutes];
+      }
+      return [{ count: '0' }];
+    },
   };
 
   return { prisma, users, profiles, households, memberships, workspaces, taxProfiles, rawCalls };
@@ -242,8 +247,69 @@ describe('bootstrap-seed validation & execution', () => {
       mock.rawCalls.some((c) => c.sql.includes('INSERT INTO custom_ai_models') && c.params.includes('mdl-lmstudio-vision')),
     );
     assert.ok(
-      mock.rawCalls.some((c) => c.sql.includes('UPDATE custom_ai_routes') && c.params.includes('document.ocr.receipt_scan')),
+      mock.rawCalls.some(
+        (c) =>
+          c.sql.includes('UPDATE custom_ai_routes') &&
+          c.params.includes('document.ocr.receipt_scan') &&
+          c.params.includes(JSON.stringify(['builtin-tesseract-ocr'])),
+      ),
     );
+    assert.ok(
+      mock.rawCalls.some(
+        (c) =>
+          c.sql.includes('UPDATE custom_ai_routes') &&
+          c.params.includes('document.extract.salary_certificate') &&
+          c.params.includes(JSON.stringify(['builtin-rule-parser'])),
+      ),
+    );
+    assert.ok(
+      mock.rawCalls
+        .filter((c) => c.sql.includes('INSERT INTO custom_ai_routes'))
+        .every((c) => !['mdl-docling-v2', 'mdl-paddle-v3', 'mdl-qwen35-4b', 'mdl-qwen3-vl-4b'].includes(String(c.params[2]))),
+    );
+  });
+
+  test('migrates existing legacy custom_ai_routes idempotently during seed', async () => {
+    const mock = createMockPrisma([
+      {
+        id: 'route-salary-cert',
+        task_name: 'document.extract.salary_certificate',
+        primary_model_id: 'mdl-docling-v2',
+        fallback_model_ids: '["mdl-qwen35-4b"]',
+      },
+      {
+        id: 'route-receipt-ocr',
+        task_name: 'document.ocr.receipt_scan',
+        primary_model_id: 'mdl-lmstudio-vision',
+        fallback_model_ids: '["builtin-tesseract-ocr"]',
+      },
+    ]);
+
+    await executeBootstrapSeed(mock.prisma, {
+      preset: 'TAXPAYER_SINGLE',
+      primaryUser: {
+        firstName: 'Jean',
+        lastName: 'Dupont',
+        email: 'jean@example.lu',
+        password: 'StrongTaxPassword2026!',
+        isAdmin: false,
+      },
+      household: {
+        name: 'Dupont Household',
+        taxYear: 2025,
+        taxClass: 'CLASS_1',
+        taxResidence: 'RESIDENT',
+      },
+      includeDemoData: false,
+    });
+
+    const routeUpdates = mock.rawCalls.filter((c) => c.sql.includes('UPDATE custom_ai_routes'));
+    assert.equal(routeUpdates.length, 1);
+    assert.deepEqual(routeUpdates[0].params, [
+      'builtin-rule-parser',
+      JSON.stringify([]),
+      'route-salary-cert',
+    ]);
   });
 
   test('seeds ADMIN_PLUS_SEPARATE_TAXPAYER with two distinct households and only admin allowlisted', async () => {
