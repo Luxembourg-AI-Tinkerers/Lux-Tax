@@ -117,6 +117,41 @@ describe('parseBulletinTextDeterministically & parseBulletinAiResponse', () => {
     assert.equal(integerGrouped.assessedTaxDue, '12450.00');
   });
 
+  test('extracts NBSP (\\u00a0) and NNBSP (\\u202f) grouped amounts without thousands truncation', () => {
+    const nbspBulletin = parseBulletinTextDeterministically([
+      'Date du bulletin: 15/09/2026',
+      'Revenu imposable: 64\u00a0300,00 EUR',
+      'Impôt sur le revenu dû: 12\u00a0450,00 EUR',
+    ].join('\n'));
+
+    assert.equal(nbspBulletin.bulletinDate, '2026-09-15');
+    assert.equal(nbspBulletin.assessedTaxableIncome, '64300.00');
+    assert.equal(nbspBulletin.assessedTaxDue, '12450.00');
+
+    const nnbspBulletin = parseBulletinTextDeterministically([
+      'Date du bulletin: 15/09/2026',
+      'Revenu imposable: 1\u202f264\u202f300,50 EUR',
+      'Impôt dû: 12\u202f450 EUR',
+    ].join('\n'));
+
+    assert.equal(nnbspBulletin.bulletinDate, '2026-09-15');
+    assert.equal(nnbspBulletin.assessedTaxableIncome, '1264300.50');
+    assert.equal(nnbspBulletin.assessedTaxDue, '12450.00');
+
+    const aiParsed = parseBulletinAiResponse(
+      JSON.stringify({
+        bulletinDate: '2026-09-15',
+        assessedTaxableIncome: '64\u00a0300,00 EUR',
+        assessedTaxDue: '12\u202f450,00 EUR',
+        lineNotes: ['Revenu imposable: 64\u00a0300,00 EUR'],
+        confidence: 0.95,
+      }),
+    );
+    assert.ok(aiParsed);
+    assert.equal(aiParsed.assessedTaxableIncome, '64300.00');
+    assert.equal(aiParsed.assessedTaxDue, '12450.00');
+  });
+
   test('parseBulletinAiResponse validates date, normalizes amounts, clamps confidence, and caps lineNotes', () => {
     const longNote = 'x'.repeat(250);
     const notes = Array.from({ length: 12 }, (_, idx) => `Note ${idx}: ${longNote}`);

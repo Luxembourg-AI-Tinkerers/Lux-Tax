@@ -85,7 +85,7 @@ function extractDateFromText(segment: string): string | null {
 
 function extractAmountFromSegment(segment: string): string | null {
   const matches = segment.match(
-    /[+-]?\d{1,3}(?:[ .,'\u2019]\d{3})+(?:[.,]\d{1,2})?(?!\d)|[+-]?\d+[.,]\d{1,2}(?!\d)|[+-]?\d+/g,
+    /[+-]?\d{1,3}(?:[ \u00a0\u202f.,'\u2019]\d{3})+(?:[.,]\d{1,2})?(?!\d)|[+-]?\d+[.,]\d{1,2}(?!\d)|[+-]?\d+/g,
   );
   if (!matches || matches.length === 0) return null;
 
