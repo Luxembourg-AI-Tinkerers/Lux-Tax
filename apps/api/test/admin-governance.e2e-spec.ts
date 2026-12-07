@@ -164,8 +164,9 @@ describe('Admin Governance & Model Registry (e2e)', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(Array.isArray(body)).toBe(true);
-    expect(body.length).toBeGreaterThan(0);
-    expect(body.some((d: any) => d.code === 'FILING_DEADLINE_LEGAL')).toBe(true);
+    expect(body.length).toBeGreaterThanOrEqual(8);
+    expect(body.some((d: any) => d.taxYear === 2025 && d.code === 'FILING_DEADLINE_LEGAL')).toBe(true);
+    expect(body.some((d: any) => d.taxYear === 2026 && d.code === 'FILING_DEADLINE_LEGAL')).toBe(true);
     expect(body.every((d: any) => d.officialSourceUrl.startsWith('https://'))).toBe(true);
   });
 
@@ -179,10 +180,15 @@ describe('Admin Governance & Model Registry (e2e)', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(Array.isArray(body)).toBe(true);
-    const form100 = body.find((f: any) => f.formCode === 'FORM_100');
-    expect(form100).toBeDefined();
-    expect(form100.boxMappings.length).toBeGreaterThan(0);
-    expect(form100.boxMappings.some((b: any) => b.boxNumber === '101')).toBe(true);
+    expect(body.map((f: any) => f.taxYear)).toEqual(expect.arrayContaining([2025, 2026]));
+    for (const taxYear of [2025, 2026]) {
+      const form100 = body.find((f: any) => f.formCode === 'FORM_100' && f.taxYear === taxYear);
+      expect(form100).toBeDefined();
+      expect(form100.version).toBe(`${taxYear}-100F`);
+      expect(form100.boxMappings.length).toBeGreaterThan(0);
+      expect(form100.boxMappings.some((b: any) => b.boxNumber === '701')).toBe(true);
+      expect(form100.boxMappings.some((b: any) => b.boxNumber === '101' || b.boxNumber === '301')).toBe(false);
+    }
   });
 
   it('GET /api/admin/models returns registered models and data classifications', async () => {

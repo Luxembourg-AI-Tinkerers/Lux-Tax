@@ -1,6 +1,6 @@
 # Backend codemap
 
-**Last updated:** 2026-11-19
+**Last updated:** 2026-12-07
 **Entry points:** `apps/api/src/main.ts`, `apps/api/src/app.module.ts`
 **Framework:** NestJS 12 on Fastify 5, Prisma 7 (`@prisma/adapter-pg`), PostgreSQL
 **Port:** `3001` (`PORT`)
@@ -68,12 +68,12 @@ Fastify request
 | **Audit** | `/api/households/:id/activity` | Append-only hash-chained ledger, filtered feed, role-based redaction | Prisma |
 | **Documents** | `/api/workspaces/:workspaceId/documents` | Upload guard, text/PDF/OCR/vision extraction, visibility, re-extraction, deletion | `AuditModule`, `AdminModule`, `ReturnApprovalsModule`, `NotificationsModule` |
 | **Facts** | `/api/workspaces/:workspaceId/facts` | List, confirm one/bulk, update, delete, visibility/inclusion rules | `AuditModule`, `NotificationsModule`, `ReturnApprovalsModule` |
-| **Questionnaire** | `/api/workspaces/:workspaceId` | Load/save profile, derive readiness and tasks, resolve tasks | `ReturnApprovalsModule` |
+| **Questionnaire** | `/api/workspaces/:workspaceId` | Load/save profile, derive readiness and tasks, zero-PII advisory tasks (`missing-info-advisor.service.ts`), resolve tasks | `ReturnApprovalsModule`, `AdminModule` |
 | **Calculations** | `/api/workspaces/:workspaceId` | Build `TaxCalculationParams`, call the engine, persist snapshot, compare modes | `AuditModule`, `ReturnApprovalsModule`, `@luxtax/tax-engine` |
-| **Filing** | `/api/workspaces/:workspaceId` | Approval, Form 100 mapping, package + SHA-256, annexes PDF, filing record, assessment, rollover, version history | `AuditModule`, `NotificationsModule`, `ReturnApprovalsModule` |
+| **Filing** | `/api/workspaces/:workspaceId` | Approval, Form 100 mapping, package + SHA-256, annexes PDF, bulletin extraction (`bulletin-extractor.service.ts`), filing record, assessment, rollover, version history | `AuditModule`, `NotificationsModule`, `ReturnApprovalsModule`, `AdminModule` |
 | **Freelance** | `/api/workspaces/:workspaceId/freelance` | Business profiles, per-owner metrics, demo dataset | `AuditModule`, `ReturnApprovalsModule` |
-| **Notifications** | `/api/workspaces/:workspaceId/notifications` | In-app notifications, preferences, devices, outbox, reminder sweep | Prisma |
-| **Admin** | `/api/admin` | Overview, tax-rule/form/deadline metadata, model registry, routes, connection test, evaluations, audit | `AuthModule` |
+| **Notifications** | `/api/workspaces/:workspaceId/notifications` | In-app notifications, preferences (with non-sensitive `deliveryChannels` flags), devices, outbox, reminder sweep | Prisma |
+| **Admin** | `/api/admin` | Overview, `FORM100_CASES`-derived forms, 2025/2026 deadlines, built-in/custom model registry, discovery, route assignment, probes, golden benchmark evaluations (`evaluation-runner.service.ts`), audit | `AuthModule` |
 
 `ReturnApprovalsModule` is a separate module (not the filing module) so documents, facts, questionnaire, calculations, and freelance can invalidate approvals without importing the whole filing surface.
 
@@ -104,7 +104,7 @@ Files: `audit.service.ts`, `audit-chain.ts`, `audit-redaction.ts`.
 
 ### Documents
 
-Files: `documents.controller.ts`, `documents.service.ts`, `upload-guard.ts`, `text/document-text.ts`, `text/pdf-text.ts`, `text/pdf-images.ts`, `ocr/ocr-engine.ts`, `extraction/vision-contract.ts`, `receipt-ai-vision.service.ts`.
+Files: `documents.controller.ts`, `documents.service.ts`, `upload-guard.ts`, `text/document-text.ts`, `text/pdf-text.ts`, `text/pdf-images.ts`, `ocr/ocr-engine.ts`, `extraction/vision-contract.ts`, `extraction/ai-model-client.ts`, `extraction/deterministic-parser.ts`, `receipt-ai-vision.service.ts`.
 
 Pipeline:
 
@@ -116,14 +116,12 @@ upload (base64)
        PDF  → pdf-text.ts (TEXT_LAYER) or NONE
        text → PLAIN_TEXT
        image→ NONE (needs OCR)
-  → if NONE and a vision route exists → call models in order (20 s timeout)
+  → if readable text → deterministic-parser.ts; if no fields or UNKNOWN → routed TEXT models (document.extract.* → document.ocr.receipt_scan)
+  → if NONE and a vision route exists → call models in order via ai-model-client.ts (up to 4 PDF page images, route timeoutMs)
   → if still NONE and OCR_TESSERACT_PATH exists:
        image → Tesseract
        PDF   → pdf-images.ts (largest image per page) → Tesseract
-  → parse fields:
-       deterministic certificate codes 101/102/103/105/141/S/P/LRCP
-       vision answer through parseVisionExtraction
-       OCR text through the same parser
+       then deterministic-parser.ts (with routed TEXT-model fallback if still empty/UNKNOWN)
   → DocumentExtraction { source, modelUsed, reason, rawJson }
   → ExtractedFact proposals
   → Document.status EXTRACTED | NEEDS_OCR | FAILED
@@ -159,12 +157,13 @@ Files: `calculations.service.ts`, `calculation-history.ts`, `calculation-snapsho
 
 ### Filing
 
-Files: `filing.service.ts`, `form100-case-map.ts`, `form100-fact-lines.ts`, `annex-pdf.service.ts`, `annex-pdf.builder.ts`, `filing-package-evidence.ts`, `filing-year-guard.ts`, `assessment-dates.ts`, `return-approvals.service.ts`, `return-version-history.ts`.
+Files: `filing.service.ts`, `bulletin-extractor.service.ts`, `form100-case-map.ts`, `form100-fact-lines.ts`, `annex-pdf.service.ts`, `annex-pdf.builder.ts`, `filing-package-evidence.ts`, `filing-year-guard.ts`, `assessment-dates.ts`, `return-approvals.service.ts`, `return-version-history.ts`.
 
 - Form 100 map emits page/sheet/case rows with spouse columns and `personName`.
 - Package checksum is SHA-256 over the generated evidence.
 - Annex PDF builder is dependency-free; `annex-pdf.spec.ts` covers structure.
 - Approvals: `requiredApprovers` = active filer members of a Class 2 return, else 1; a `VIEWER` never counts. `invalidateForChange` supersedes all active approvals in one pass.
+- `bulletin-extractor.service.ts` wires `assessment.compare_bulletin` across PDF text, OCR, and routed AI models (`ai-model-client.ts`).
 - Assessment import derives the objection deadline (+3 months) and follow-up (+30 days) unless supplied.
 - Rollover copies profile/dependants to the next year's workspace; figures still require confirmation.
 
@@ -181,7 +180,7 @@ Files: `freelance.service.ts`.
 Files: `notifications.service.ts`, `notification-outbox.service.ts`, `notification-outbox.ts`, `notification-delivery.ts`, `notification-devices.service.ts`, `notification-devices.ts`, `notification-reminders.service.ts`, `notification-rules.ts`, adapters under `adapters/`.
 
 - In-app notification is written first; delivery rows are enqueued beside it.
-- Preferences are per user per household; `SECURITY_ALERT` cannot be muted.
+- Preferences are per user per household; `SECURITY_ALERT` cannot be muted; `getPreferences`/`updatePreferences` attach non-sensitive `deliveryChannels` booleans (`outboxEnabled`, `emailConfigured`, `pushConfigured`) via `resolveDeliveryChannels()`.
 - `NotificationOutboxService` polls only when `NOTIFICATION_OUTBOX_ENABLED=true`.
 - `NotificationRemindersService` polls only when `NOTIFICATION_REMINDERS_ENABLED=true`.
 - Adapters: SMTP (custom transport on `node:net`/`tls`) with a local JSONL sink fallback; Expo Push HTTP transport, wired at module init, with a local sink only when `NOTIFICATION_PUSH_ENABLED=true` is used as a test double.
@@ -190,13 +189,13 @@ Files: `notifications.service.ts`, `notification-outbox.service.ts`, `notificati
 
 ### Admin
 
-Files: `admin.service.ts`, `model-key-cipher.ts`, `outbound-url-policy.ts`, `data-class-policy.ts`, `platform-admin.ts` (common).
+Files: `admin.service.ts`, `builtin-engines.ts`, `evaluation-runner.service.ts`, `model-key-cipher.ts`, `outbound-url-policy.ts`, `data-class-policy.ts`, `platform-admin.ts` (common).
 
-- Model API keys encrypted AES-256-GCM with `MODEL_KEY_ENCRYPTION_KEY`; never returned in plaintext.
-- `outbound-url-policy.ts` blocks non-https (except explicit localhost in development), loopback, link-local, private ranges, and metadata endpoints.
-- `data-class-policy.ts` enforces the route's `maxDataClass` at call time.
-- Built-in model catalog is returned; custom models may override endpoints and keys.
-- `GET /deadlines` returns the statutory filing calendar; `GET /forms` returns the Form 100 mapping catalogue; `GET /evaluations` returns three seeded benchmark-run records (dataset name, exact-match, schema-validity, hallucination rate, latency).
+- Model API keys encrypted AES-256-GCM with `MODEL_KEY_ENCRYPTION_KEY`; never returned in plaintext; `getCallableModels()` decrypts in-memory for server-side inference (`ai-model-client.ts`) and probes only.
+- `outbound-url-policy.ts` blocks non-https (except explicit localhost in development or `LOCAL_MODEL_ALLOWED_ORIGINS`), loopback, link-local, private ranges, and metadata endpoints.
+- `data-class-policy.ts` enforces the route's `maxDataClass` at assignment, update/probe, evaluation (`SYNTHETIC`), and call time.
+- `builtin-engines.ts` supplies real in-process engines (`builtin-rule-parser`, `builtin-tesseract-ocr`), default 7-route definitions, and idempotent migration of legacy placeholder routes; custom HTTP endpoints support in-place `PUT /models/:id`, live `POST /models/discover`, and `POST /models/:id/assign-routes`.
+- `GET /deadlines` returns statutory calendars for filing-ready years (`2025`, `2026`); `GET /forms` derives Form 100F box mappings directly from `FORM100_CASES`; `GET /evaluations` and `POST /evaluations/run` (`EvaluationRunnerService`) read and write real benchmark runs in `ai_evaluation_runs`.
 - Overview/tax-rules metadata is derived from the engine: `activeTaxYears` = non-preview packages (`[2025, 2026]`: 2025's window is still open, 2026 is in force for its own tax year); tax-rules summarises every package and marks 2028 `DRAFT`. Per-year constants are never back-applied (111bis €3,200 → €4,500, renovation 6% → 10% from 2026).
 - Connection probe performs a minimal request and reports latency/status without leaking the key.
 

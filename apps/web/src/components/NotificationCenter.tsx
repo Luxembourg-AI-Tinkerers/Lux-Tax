@@ -263,6 +263,22 @@ export function NotificationCenter({ workspaceId }: NotificationCenterProps) {
 
   const visibleItems = items.slice(0, VISIBLE_LIMIT);
   const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
+  const deliveryChannels = preferences?.deliveryChannels;
+  const outboxEnabled = Boolean(deliveryChannels?.outboxEnabled);
+  const emailActive = outboxEnabled && Boolean(deliveryChannels?.emailConfigured);
+  const pushActive = outboxEnabled && Boolean(deliveryChannels?.pushConfigured);
+  const deliverySummaryCopy =
+    emailActive || pushActive
+      ? 'External delivery outbox is active for configured channels; in-app notifications are always delivered.'
+      : outboxEnabled
+        ? 'Server delivery outbox is enabled, but no external email or push transport is configured yet (running in in-app-only mode).'
+        : 'Running in in-app-only mode; external delivery outbox is currently disabled by operator. Your channel preferences are saved.';
+  const emailStatusCopy = emailActive
+    ? 'Active — email delivery via server outbox is enabled.'
+    : 'Saved as preference; server email outbox delivery is currently disabled by operator.';
+  const pushStatusCopy = pushActive
+    ? 'Active — push delivery via server outbox is enabled.'
+    : 'Saved as preference; server push outbox delivery is currently disabled by operator.';
 
   /**
    * The API hooks currently emit `/dashboard`, while the dashboard route is
@@ -349,17 +365,16 @@ export function NotificationCenter({ workspaceId }: NotificationCenterProps) {
                 </button>
               </div>
 
-              <p className="text-[11px] leading-snug text-slate-500 dark:text-zinc-400">
-                Email and push are stored as preferences only — no message is delivered through those
-                channels yet.
-              </p>
-
               {!preferences ? (
                 <p className="py-4 text-center text-xs text-slate-400 dark:text-zinc-500">
                   {error ? 'Preferences unavailable.' : 'Loading preferences…'}
                 </p>
               ) : (
                 <>
+                  <p className="text-[11px] leading-snug text-slate-500 dark:text-zinc-400">
+                    {deliverySummaryCopy}
+                  </p>
+
                   <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition hover:bg-slate-50 dark:border-zinc-800 dark:bg-[#12151b] dark:hover:bg-zinc-800/70">
                     <input
                       type="checkbox"
@@ -372,7 +387,7 @@ export function NotificationCenter({ workspaceId }: NotificationCenterProps) {
                         Email notifications
                       </span>
                       <span className="block text-[11px] text-slate-500 dark:text-zinc-400">
-                        Preference only; email delivery is not implemented.
+                        {emailStatusCopy}
                       </span>
                     </span>
                   </label>
@@ -389,7 +404,7 @@ export function NotificationCenter({ workspaceId }: NotificationCenterProps) {
                         Push notifications
                       </span>
                       <span className="block text-[11px] text-slate-500 dark:text-zinc-400">
-                        Preference only; push delivery is not implemented.
+                        {pushStatusCopy}
                       </span>
                     </span>
                   </label>

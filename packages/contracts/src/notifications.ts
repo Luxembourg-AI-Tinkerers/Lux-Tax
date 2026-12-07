@@ -24,6 +24,12 @@ export interface NotificationListDto {
   unreadCount: number;
 }
 
+export interface NotificationDeliveryChannelsDto {
+  readonly outboxEnabled: boolean;
+  readonly emailConfigured: boolean;
+  readonly pushConfigured: boolean;
+}
+
 export interface NotificationPreferenceDto {
   id?: string;
   userId: string;
@@ -31,6 +37,7 @@ export interface NotificationPreferenceDto {
   emailEnabled: boolean;
   pushEnabled: boolean;
   mutedTypes: NotificationType[];
+  readonly deliveryChannels?: NotificationDeliveryChannelsDto;
   createdAt?: string;
   updatedAt?: string;
 }

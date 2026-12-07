@@ -4,7 +4,7 @@
 without the taxpayer retyping anything, and every figure can be traced back to the
 line it was printed on.
 
-**Last updated:** 2026-11-19 (code re-verified) · **Phases DA-1 … DA-10 implemented and measured.**
+**Last updated:** 2026-12-07 (AI wiring & governance pass) · **Phases DA-1 … DA-10 implemented and measured.**
 
 Status legend: ✅ done · 🟡 partial · ⬜ todo · ⛔ blocked by the environment
 
@@ -418,14 +418,31 @@ real-binary one that skips when Tesseract is absent.
 |---|---|
 | `apps/api/src/modules/documents/text/pdf-text.ts` | PDF text layer, quality gate |
 | `apps/api/src/modules/documents/text/document-text.ts` | Source dispatch for every upload |
-| `apps/api/src/modules/documents/extraction/vision-contract.ts` | Prompt, amount parsing, answer validation, model chain |
+| `apps/api/src/modules/documents/extraction/vision-contract.ts` | Prompt, amount parsing, answer validation, route & rollout chain |
+| `apps/api/src/modules/documents/extraction/ai-model-client.ts` | SSRF-guarded OpenAI & Anthropic HTTP inference client |
+| `apps/api/src/modules/documents/extraction/deterministic-parser.ts` | Zero-dependency Luxembourg certificate & receipt rule parser |
 | `apps/api/src/modules/documents/ocr/ocr-engine.ts` | `OcrEngine` port and the Tesseract CLI adapter |
 | `apps/api/test/fixtures/receipt-remuneration-2025.png` | A receipt rendered as a photo, used by the real-OCR test |
 | `apps/api/src/modules/documents/text/pdf-images.ts` | Page images out of a scan-to-PDF (JPEG passthrough, Flate → PNG) |
 | `apps/api/test/fixtures/receipt-scanned.pdf` | A scan-to-PDF: one JPEG page, no text layer |
-| `apps/api/src/modules/documents/receipt-ai-vision.service.ts` | Text → parser, image → model, neither → `NEEDS_OCR` |
+| `apps/api/src/modules/documents/receipt-ai-vision.service.ts` | Text → parser (+ TEXT-LLM fallback), image/scan → vision routes, OCR → `NEEDS_OCR` |
+| `apps/api/src/modules/admin/builtin-engines.ts` | Real built-in local engines (`builtin-rule-parser`, `builtin-tesseract-ocr`) & route defaults |
+| `apps/api/src/modules/admin/evaluation-runner.service.ts` | Golden fixture benchmark runner persisting runs to `ai_evaluation_runs` |
+| `apps/api/src/modules/filing/bulletin-extractor.service.ts` | Wired `assessment.compare_bulletin` ACD notice extractor |
+| `apps/api/src/modules/questionnaire/missing-info-advisor.service.ts` | Zero-PII `return.missing_information` readiness advisor |
 | `apps/api/src/modules/facts/facts.service.ts` | `confirmFactsBulk` |
 | `packages/contracts/src/fact-category.ts` | Field name → fact category, shared by API and web |
 | `apps/api/prisma/migrations/20261110190000_document_ocr_state` | `NEEDS_OCR`, `ExtractionSource`, `ocrRequired` |
 | `apps/api/prisma/migrations/20261110191000_audit_actor_fk_set_null` | pre-existing drift, cleared |
 | `apps/api/prisma/migrations/20261110192000_document_reextracted_event` | `DOCUMENT_REEXTRACTED` |
+
+---
+
+## Status Addendum (2026-12-07 — AI Model Wiring & Admin Governance Pass)
+
+Building on DA-1 … DA-10, Tasks 1–7 wired the full end-to-end AI runtime and admin governance surface:
+
+- **Real built-in local engines:** Replaced the 4 endpoint-less catalog placeholders with `builtin-rule-parser` (`local-rule-parser-v1`) and `builtin-tesseract-ocr` (`tesseract-cli`, live health from `OCR_TESSERACT_PATH`) in `apps/api/src/modules/admin/builtin-engines.ts` with idempotent migration of legacy route rows.
+- **Decrypted runtime credentials & multi-provider inference:** `AdminService.getCallableModels()` decrypts AES-256-GCM API keys in-memory for server-side inference via `invokeAiModel` (`apps/api/src/modules/documents/extraction/ai-model-client.ts`), supporting OpenAI-compatible `/v1/chat/completions` and Anthropic `/v1/messages` behind the SSRF outbound URL policy.
+- **All 7 routes actively wired:** `ReceiptAiVisionService` resolves dedicated `document.extract.*` routes plus `document.ocr.receipt_scan` with `TEXT`-model fallback (when deterministic/OCR parsing yields no fields or remains `UNKNOWN`), deterministic rollout gating (`activeRolloutPercentage`), and up to 4 rendered page images for multi-page scanned PDFs; `BulletinExtractorService` wires `assessment.compare_bulletin`; `MissingInfoAdvisorService` wires `return.missing_information` with an allowlisted zero-PII readiness summary.
+- **Admin discovery, editing & real golden benchmark runner:** Added live model discovery (`POST /api/admin/models/discover`), in-place model editing (`PUT /api/admin/models/:id`), compatibility-checked auto-route assignment (`POST /api/admin/models/:id/assign-routes`), real golden benchmark execution (`POST /api/admin/evaluations/run` via `EvaluationRunnerService` backed by `ai_evaluation_runs`), `FORM100_CASES`-derived Form 100F mappings, and 2025/2026 statutory deadlines.

@@ -14,6 +14,7 @@ import React from 'react';
 import { TaxResidence, WorkspaceStatus } from '@luxtax/contracts';
 import { AdminConsoleView } from '../src/components/AdminConsoleView';
 import { AssessmentView } from '../src/components/AssessmentView';
+import { NotificationCenter } from '../src/components/NotificationCenter';
 import { WorkspaceShell } from '../src/components/WorkspaceShell';
 import { ConfirmDialog } from '../src/components/ui/ConfirmDialog';
 
@@ -49,12 +50,18 @@ function textOf(node: unknown): string[] {
 const originalFetch = globalThis.fetch;
 const globals = globalThis as Record<string, unknown>;
 const savedWindow = globals.window;
+const savedDocument = globals.document;
 const savedLocalStorage = globals.localStorage;
+const savedNextParams = globals.__nextParams;
+const savedNextRouter = globals.__nextRouter;
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
   globals.window = savedWindow;
+  globals.document = savedDocument;
   globals.localStorage = savedLocalStorage;
+  globals.__nextParams = savedNextParams;
+  globals.__nextRouter = savedNextRouter;
 });
 
 function installStorage() {
@@ -249,5 +256,136 @@ describe('WorkspaceShell — sidebar and responsive mobile dock', () => {
     assert.equal(selectedTab, 'documents');
 
     TestRenderer.act(() => renderer!.unmount());
+  });
+});
+
+describe('NotificationCenter — live deliveryChannels status copy', () => {
+  function setupNotificationBrowser(deliveryChannels: {
+    outboxEnabled: boolean;
+    emailConfigured: boolean;
+    pushConfigured: boolean;
+  }) {
+    installStorage();
+    globals.document = {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    globals.__nextParams = { householdId: 'hh-1' };
+    globals.__nextRouter = { push: () => undefined, replace: () => undefined };
+
+    (globalThis as { fetch: unknown }).fetch = async (url: unknown) => {
+      const target = String(url);
+      if (target.includes('/notifications/preferences')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            id: 'pref-1',
+            userId: 'user-1',
+            householdId: 'hh-1',
+            emailEnabled: true,
+            pushEnabled: true,
+            mutedTypes: [],
+            deliveryChannels,
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ items: [], unreadCount: 0 }),
+      };
+    };
+  }
+
+  async function openPreferencesPanel() {
+    let renderer: ReturnType<typeof TestRenderer.create> | undefined;
+    await TestRenderer.act(async () => {
+      renderer = TestRenderer.create(React.createElement(NotificationCenter, { workspaceId: 'ws-1' }));
+    });
+
+    const bellButton = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && n.props['aria-label'] === 'Notifications',
+    );
+    assert.ok(bellButton, 'expected Notifications bell button');
+    await TestRenderer.act(async () => {
+      (bellButton!.props.onClick as () => void)();
+    });
+
+    const prefsButton = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join('').includes('Preferences'),
+    );
+    assert.ok(prefsButton, 'expected Preferences button');
+    await TestRenderer.act(async () => {
+      await (prefsButton!.props.onClick as () => Promise<void>)();
+    });
+
+    return {
+      text: textOf(renderer!.toJSON()).join(' '),
+      unmount: () => TestRenderer.act(() => renderer!.unmount()),
+    };
+  }
+
+  it('shows active email outbox and operator-disabled push copy when email is live and push is off', async () => {
+    setupNotificationBrowser({
+      outboxEnabled: true,
+      emailConfigured: true,
+      pushConfigured: false,
+    });
+    const view = await openPreferencesPanel();
+    try {
+      assert.match(view.text, /Active — email delivery via server outbox is enabled\./);
+      assert.match(
+        view.text,
+        /Saved as preference; server push outbox delivery is currently disabled by operator\./,
+      );
+      assert.match(view.text, /outbox is active/i);
+      assert.ok(!/not implemented/i.test(view.text), 'must never render stale "not implemented" copy');
+      assert.ok(
+        !/stored as preferences only/i.test(view.text),
+        'must never render stale "stored as preferences only" copy',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('shows disabled operator outbox copy and active push copy accurately across states', async () => {
+    setupNotificationBrowser({
+      outboxEnabled: false,
+      emailConfigured: false,
+      pushConfigured: false,
+    });
+    const disabledView = await openPreferencesPanel();
+    try {
+      assert.match(
+        disabledView.text,
+        /Saved as preference; server email outbox delivery is currently disabled by operator\./,
+      );
+      assert.match(
+        disabledView.text,
+        /Saved as preference; server push outbox delivery is currently disabled by operator\./,
+      );
+      assert.match(disabledView.text, /in-app-only mode/i);
+      assert.ok(!/not implemented/i.test(disabledView.text));
+    } finally {
+      disabledView.unmount();
+    }
+
+    setupNotificationBrowser({
+      outboxEnabled: true,
+      emailConfigured: true,
+      pushConfigured: true,
+    });
+    const bothActiveView = await openPreferencesPanel();
+    try {
+      assert.match(bothActiveView.text, /Active — email delivery via server outbox is enabled\./);
+      assert.match(bothActiveView.text, /Active — push delivery via server outbox is enabled\./);
+      assert.ok(!/not implemented/i.test(bothActiveView.text));
+    } finally {
+      bothActiveView.unmount();
+    }
   });
 });

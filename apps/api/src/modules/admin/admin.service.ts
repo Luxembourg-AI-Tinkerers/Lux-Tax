@@ -43,6 +43,42 @@ import {
   getBuiltInEngines,
   migrateLegacyAiRoutes,
 } from './builtin-engines';
+import {
+  FORM100_CASES,
+  type Form100CaseKey,
+  type Form100CaseRef,
+} from '../filing/form100-case-map';
+
+const FORM100_CASE_LABELS: Record<Form100CaseKey, string> = {
+  salaryGross: 'Gross Salary - Primary Taxpayer',
+  salaryGrossSpouse: 'Gross Salary - Spouse / Partner',
+  socialSecurity: 'Mandatory Social Security Contributions - Primary Taxpayer',
+  socialSecuritySpouse: 'Mandatory Social Security Contributions - Spouse / Partner',
+  withholdingSalary: 'Salary Withholding Tax Paid - Primary Taxpayer',
+  withholdingSalarySpouse: 'Salary Withholding Tax Paid - Spouse / Partner',
+  pension: 'Pension & Annuity Income - Primary Taxpayer',
+  pensionSpouse: 'Pension & Annuity Income - Spouse / Partner',
+  pensionWithholding: 'Pension Withholding Tax Paid - Primary Taxpayer',
+  pensionWithholdingSpouse: 'Pension Withholding Tax Paid - Spouse / Partner',
+  capital: 'Movable Capital Income - Primary Taxpayer',
+  capitalSpouse: 'Movable Capital Income - Spouse / Partner',
+  rental: 'Rental Income (Gross Rent) - Primary Taxpayer',
+  rentalSpouse: 'Rental Income (Gross Rent) - Spouse / Partner',
+  freelance: 'Commercial & Independent Profit - Primary Taxpayer',
+  freelanceSpouse: 'Commercial & Independent Profit - Spouse / Partner',
+  mortgageInterest: 'Deductible Primary-Residence Mortgage Interest',
+  art111: 'Art. 111 Insurance & Civil Liability Premiums',
+  art111bis: 'Art. 111bis Private Pension Savings',
+  savingsHousing: 'Home Savings Contributions (Épargne-logement)',
+  lrcp: 'LRCP Voluntary Continued Pension Insurance',
+  donations: 'Art. 112 Recognized Charitable Donations',
+  childcare: 'Art. 127 Childcare & Domestic Help Expenses',
+  ffo: "Salary Frais d'Obtention Deduction",
+  travel: 'Art. 105bis Commuting Travel Expenses',
+  specialExpensesForfait: 'Art. 109 Special Expenses Covered Total (Cases 1301–1552)',
+  aep: 'Art. 129b Extra-Professional Allowance (AEP)',
+  cim: 'Art. 154ter Single-Parent Tax Credit (CIM)',
+};
 
 const VISION_HINT_PATTERN =
   /(?:^|[-_/:])(vl|vision|gpt-4o|gpt-4\.1|claude|gemini|pixtral|llava|minicpm-v|qwen[\d.]*-vl)/i;
@@ -340,64 +376,64 @@ export class AdminService implements OnModuleInit {
   }
 
   getForms(): readonly FormMappingDto[] {
-    return [
-      {
-        id: 'form-100-2025',
-        formCode: 'FORM_100',
-        taxYear: 2025,
-        version: '2025-REV1',
-        boxMappings: [
-          { boxNumber: '101', fieldName: 'GROSS_SALARY_PRIMARY', description: 'Gross Salary - Primary Taxpayer' },
-          { boxNumber: '102', fieldName: 'GROSS_SALARY_SPOUSE', description: 'Gross Salary - Spouse' },
-          { boxNumber: '103', fieldName: 'SOCIAL_CONTRIBUTIONS', description: 'Social Security Contributions' },
-          { boxNumber: '105', fieldName: 'WITHHOLDING_TAX_PAID', description: 'Tax Withheld at Source' },
-          { boxNumber: '301', fieldName: 'MORTGAGE_INTEREST_PRIMARY_RESIDENCE', description: 'Deductible Mortgage Interest' },
-          { boxNumber: '305', fieldName: 'LIFE_INSURANCE_PREMIUMS', description: 'Art. 111 Life & Disability Insurance' },
-          { boxNumber: '310', fieldName: 'CHARITABLE_DONATIONS', description: 'Art. 112 Recognized Charitable Donations' },
-        ],
-      },
-    ];
+    const boxMappings = (
+      Object.entries(FORM100_CASES) as Array<[Form100CaseKey, Form100CaseRef]>
+    ).map(([fieldName, ref]) => ({
+      boxNumber: ref.caseNumber,
+      fieldName,
+      description: `${FORM100_CASE_LABELS[fieldName]} (Sheet ${ref.sheet}, p. ${ref.page})`,
+    }));
+
+    return filingReadyTaxYears().map((taxYear) => ({
+      id: `form-100-${taxYear}`,
+      formCode: 'FORM_100',
+      taxYear,
+      version: `${taxYear}-100F`,
+      boxMappings,
+    }));
   }
 
   getDeadlines(): readonly TaxDeadlineDto[] {
-    return [
+    return filingReadyTaxYears().flatMap((taxYear): readonly TaxDeadlineDto[] => [
       {
-        id: 'ddl-2025-open',
-        taxYear: 2025,
+        id: `ddl-${taxYear}-open`,
+        taxYear,
         code: 'FILING_WINDOW_OPEN',
         name: 'Official Filing Window Opens',
-        deadlineDate: '2026-02-01',
-        description: 'Administration des contributions directes (ACD) opens electronic and paper submission for 2025 returns.',
-        officialSourceUrl: 'https://guichet.public.lu/en/citoyens/fiscalite/declaration-impot-decompte/activite-professionnelle/declaration-revenus/declaration-impot.html',
+        deadlineDate: `${taxYear + 1}-02-01`,
+        description: `Administration des contributions directes (ACD) opens electronic and paper submission for ${taxYear} returns.`,
+        officialSourceUrl:
+          'https://guichet.public.lu/en/citoyens/fiscalite/declaration-impot-decompte/activite-professionnelle/declaration-revenus/declaration-impot.html',
       },
       {
-        id: 'ddl-2025-close',
-        taxYear: 2025,
+        id: `ddl-${taxYear}-close`,
+        taxYear,
         code: 'FILING_DEADLINE_LEGAL',
         name: 'Legal Filing Deadline (Form 100)',
-        deadlineDate: '2026-12-31',
-        description: 'Final statutory deadline for taxpayers resident in Luxembourg to submit personal income tax declaration Form 100 for tax year 2025.',
+        deadlineDate: `${taxYear + 1}-12-31`,
+        description: `Final statutory deadline for taxpayers resident in Luxembourg to submit personal income tax declaration Form 100 for tax year ${taxYear}.`,
         officialSourceUrl: 'https://impotsdirects.public.lu/fr/formulaires/pers_physiques.html',
       },
       {
-        id: 'ddl-2025-myguichet',
-        taxYear: 2025,
+        id: `ddl-${taxYear}-myguichet`,
+        taxYear,
         code: 'MYGUICHET_ELECTRONIC_DEADLINE',
         name: 'MyGuichet.lu Electronic Filing Portal Window',
-        deadlineDate: '2026-12-31',
-        description: 'Electronic submission window with LuxTrust authentication on MyGuichet.lu.',
-        officialSourceUrl: 'https://guichet.public.lu/en/citoyens/fiscalite/declaration-impot-decompte/activite-professionnelle/declaration-revenus/declaration-impot-electronique.html',
+        deadlineDate: `${taxYear + 1}-12-31`,
+        description: `Electronic submission window with LuxTrust authentication on MyGuichet.lu for tax year ${taxYear}.`,
+        officialSourceUrl:
+          'https://guichet.public.lu/en/citoyens/fiscalite/declaration-impot-decompte/activite-professionnelle/declaration-revenus/declaration-impot-electronique.html',
       },
       {
-        id: 'ddl-2025-assessment',
-        taxYear: 2025,
+        id: `ddl-${taxYear}-assessment`,
+        taxYear,
         code: 'ASSESSMENT_FOLLOWUP',
         name: 'ACD Assessment Notice Follow-Up Window',
-        deadlineDate: '2027-03-31',
-        description: 'Period for receiving official Bulletin d\'imposition and filing any formal reclamation within 3 months of notification.',
+        deadlineDate: `${taxYear + 2}-03-31`,
+        description: `Period for receiving official Bulletin d'imposition and filing any formal reclamation within 3 months of notification for tax year ${taxYear}.`,
         officialSourceUrl: 'https://impotsdirects.public.lu/fr/legislation/recours.html',
       },
-    ];
+    ]);
   }
 
   async getModels(): Promise<readonly ModelDefinitionDto[]> {

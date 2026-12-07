@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   HouseholdRole,
   MembershipStatus,
+  NotificationDeliveryChannelsDto,
   NotificationDto,
   NotificationListDto,
   NotificationPreferenceDto,
@@ -114,6 +115,25 @@ function toPreferenceDto(row: PreferenceRow): NotificationPreferenceDto {
     mutedTypes: row.mutedTypes as NotificationType[],
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Non-sensitive operator delivery channel availability flags derived from
+ * environment configuration. Never exposes hostnames, credentials, paths, or
+ * tokens.
+ */
+export function resolveDeliveryChannels(
+  env: NodeJS.ProcessEnv = process.env,
+): NotificationDeliveryChannelsDto {
+  return {
+    outboxEnabled: env.NOTIFICATION_OUTBOX_ENABLED === 'true',
+    emailConfigured: Boolean(env.SMTP_HOST?.trim() || env.NOTIFICATION_EMAIL_SINK?.trim()),
+    pushConfigured: Boolean(
+      env.EXPO_ACCESS_TOKEN?.trim() ||
+        env.EXPO_PUSH_ENDPOINT?.trim() ||
+        env.NOTIFICATION_PUSH_ENABLED === 'true',
+    ),
   };
 }
 
@@ -426,9 +446,14 @@ export class NotificationsService {
       where: { userId_householdId: { userId, householdId } },
     });
 
-    return preference
+    const base = preference
       ? toPreferenceDto(preference as PreferenceRow)
       : defaultNotificationPreference(householdId, userId);
+
+    return {
+      ...base,
+      deliveryChannels: resolveDeliveryChannels(),
+    };
   }
 
   async updatePreferences(
@@ -465,6 +490,9 @@ export class NotificationsService {
       update,
     });
 
-    return toPreferenceDto(preference as PreferenceRow);
+    return {
+      ...toPreferenceDto(preference as PreferenceRow),
+      deliveryChannels: resolveDeliveryChannels(),
+    };
   }
 }

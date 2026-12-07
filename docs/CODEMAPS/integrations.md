@@ -1,6 +1,6 @@
 # Integrations codemap
 
-**Last updated:** 2026-12-01
+**Last updated:** 2026-12-07
 **Scope:** every external system the API talks to, and where the adapter lives.
 
 The application is intentionally dependency-light. PostgreSQL is the only required external service. Everything else is optional and degrades to a documented local state.
@@ -14,7 +14,7 @@ The application is intentionally dependency-light. PostgreSQL is the only requir
 | PostgreSQL | **Yes** | `PrismaService`, `@prisma/adapter-pg` | Process fails to start or requests 5xx; DB errors are never exposed |
 | SMTP e-mail | No | `notifications/adapters/smtp-email.transport.ts` | Falls back to JSONL sink when `SMTP_HOST` unset; delivery retries in the outbox |
 | Expo Push | No | `notifications/adapters/expo-push.transport.ts` | Delivery `SKIPPED` when no device; transport errors retry then `FAILED` |
-| Vision model HTTP endpoints (incl. LM Studio) | No | `documents/extraction/vision-contract.ts` + admin registry + `apps/desktop/src/main/lmstudio-manager.ts` | Falls through the model chain, then local OCR, then `NEEDS_OCR` |
+| AI model HTTP endpoints (OpenAI-compatible / Anthropic / LM Studio) | No | `documents/extraction/ai-model-client.ts`, `documents/extraction/vision-contract.ts`, `filing/bulletin-extractor.service.ts`, `questionnaire/missing-info-advisor.service.ts`, `admin/evaluation-runner.service.ts`, `apps/desktop/src/main/lmstudio-manager.ts` | Falls through the route chain, then in-process engines (`builtin-rule-parser` / `builtin-tesseract-ocr`), then `NEEDS_OCR` |
 | Tesseract OCR CLI | No | `documents/ocr/ocr-engine.ts` | `NOT_CONFIGURED` before spawn; `NEEDS_OCR` with a reason |
 | Redis | **No** | — | `ioredis` is installed but unused; no connection is opened |
 
@@ -131,33 +131,36 @@ EXPO_PUSH_ENDPOINT=              # override for a proxy or test server
 
 ---
 
-## Vision model endpoints
+## AI model endpoints & task routing
 
-**Files:** `documents/extraction/vision-contract.ts`, `receipt-ai-vision.service.ts`, `admin/admin.service.ts`, `admin/model-key-cipher.ts`, `admin/outbound-url-policy.ts`, `admin/data-class-policy.ts`.
+**Files:** `documents/extraction/ai-model-client.ts`, `documents/extraction/vision-contract.ts`, `documents/extraction/deterministic-parser.ts`, `receipt-ai-vision.service.ts`, `filing/bulletin-extractor.service.ts`, `questionnaire/missing-info-advisor.service.ts`, `admin/admin.service.ts`, `admin/builtin-engines.ts`, `admin/evaluation-runner.service.ts`, `admin/model-key-cipher.ts`, `admin/outbound-url-policy.ts`, `admin/data-class-policy.ts`.
 
-**Registry**
+**Registry & routes**
 
-- `CustomAiModel`: id, provider type, model identifier, endpoint URL, encrypted API key, capabilities (`VISION` / `TEXT`), permitted data class, hosting region, health/latency.
-- `CustomAiRoute`: task name, primary model, fallback ids, prompt/schema versions, timeout, `maxDataClass`, rollout percentage.
+- Built-in local engines (`builtin-engines.ts`): `builtin-rule-parser` (`deterministic-parser.ts`) and `builtin-tesseract-ocr` (`ocr-engine.ts`), plus idempotent migration of legacy placeholder routes.
+- `CustomAiModel` (`custom_ai_models`): id, provider type, model identifier, endpoint URL, AES-256-GCM encrypted API key, capabilities (`VISION` / `TEXT`), permitted data class, hosting region, health/latency; supports in-place `PUT /api/admin/models/:id`, live `POST /api/admin/models/discover`, and `POST /api/admin/models/:id/assign-routes`.
+- `CustomAiRoute` (`custom_ai_routes`): all 7 task routes (`document.ocr.receipt_scan`, `document.extract.salary_certificate`, `document.extract.mortgage_certificate`, `document.extract.freelance_invoice`, `document.extract.business_expense`, `assessment.compare_bulletin`, `return.missing_information`) tracking primary/fallback chains, prompt/schema versions, `timeoutMs`, `maxDataClass`, and `activeRolloutPercentage`.
+- `ai_evaluation_runs`: real benchmark executions stored by `EvaluationRunnerService` (`luxembourg-core-text` / `luxembourg-core-vision`).
 
 **Call contract**
 
-1. `resolveVisionChain` orders primary → fallbacks.
-2. Skips disabled, text-only, endpoint-less models.
-3. Enforces the route's `maxDataClass` at call time (not only at registration).
-4. Normalizes OpenAI-compatible `/v1` base URLs via `resolveChatCompletionsUrl`, extracts page images from scanned PDFs before vision dispatch, and sends the pinned prompt from `buildVisionPrompt` (24 field names + JSON shape; strict `VISION_EXTRACTION_JSON_SCHEMA` for `LOCAL` endpoints like LM Studio with HTTP 400 fallback).
+1. `selectDocumentRouteTasks` & `resolveExecutionChain` order `primaryModelId` → `fallbackModelIds`, gated by `shouldRouteByRollout`.
+2. Skips disabled models, models lacking the requested capability (`VISION` or `TEXT`), and endpoint-less models.
+3. Enforces the route's `maxDataClass` at call time (`modelMaySeeDataClass`).
+4. `invokeAiModel` (`ai-model-client.ts`) uses decrypted API keys from `AdminService.getCallableModels()`, supports both OpenAI-compatible `/v1/chat/completions` and Anthropic `/v1/messages`, extracts up to 4 rendered page images from scanned PDFs for vision calls, and sends pinned prompts (`buildVisionPrompt` / `buildTextExtractionPrompt` with strict `VISION_EXTRACTION_JSON_SCHEMA` for `LOCAL` endpoints and HTTP 400 fallback).
 5. `parseVisionExtraction` rejects prose, normalises amounts (`1.234,56` / `1,234.56`), keeps the best duplicate answer, drops unknown fields with a report, and refuses an answer with neither type nor figure.
-6. Each model has a configurable timeout (`VISION_MODEL_TIMEOUT_MS`, default `20 s`, `90 s` for desktop local LM Studio); failure logs the model and falls to the next.
+6. Each route respects `timeoutMs` (`resolveRouteTimeoutMs`, falling back to `VISION_MODEL_TIMEOUT_MS`, default `20 s`, `90 s` for desktop local LM Studio); failure logs the model and falls through to the next fallback, local OCR, or deterministic parser.
+7. `BulletinExtractorService` (`assessment.compare_bulletin`) and `MissingInfoAdvisorService` (`return.missing_information`, zero-PII `REDACTED_CUSTOMER` readiness summary) follow the same `resolveExecutionChain` + `invokeAiModel` path.
 
 **Security**
 
-- API keys encrypted at rest with AES-256-GCM (`MODEL_KEY_ENCRYPTION_KEY`, 32-byte hex). Keys are never returned in plaintext.
+- API keys encrypted at rest with AES-256-GCM (`MODEL_KEY_ENCRYPTION_KEY`, 32-byte hex). Keys are never returned in plaintext; `AdminService.getCallableModels()` decrypts them in-memory only for server-side inference (`invokeAiModel`) and admin probes (`testModelConnection`).
 - `outbound-url-policy.ts` blocks:
   - non-https endpoints (except an explicit localhost in development, or exact loopback origins allowlisted via `LOCAL_MODEL_ALLOWED_ORIGINS` such as desktop LM Studio `http://127.0.0.1:1234`),
-  - unlisted loopback, link-local, private (RFC 1918), CGNAT, multicast, reserved ranges,
+  - unlisted loopback, link-local, private (RFC 1918), CGNAT, multicast, or reserved ranges,
   - IPv6 loopback/link-local/unique-local and IPv4-mapped equivalents,
   - cloud metadata hostnames (`metadata.google.internal`, `instance-data`, …).
-- DNS is resolved before the call; the policy is static-destination protection, not a DNS-rebinding defence (documented in the source).
+- DNS is resolved before the call and `redirect: 'manual'` blocks 3xx pivots; the policy is static-destination protection, not a DNS-rebinding defence (documented in the source).
 
 **Desktop LM Studio orchestration (`apps/desktop/src/main/lmstudio-manager.ts`)**
 - Opt-in during Windows NSIS installation and the first-run Setup Wizard.
