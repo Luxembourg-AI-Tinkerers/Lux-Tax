@@ -42,7 +42,7 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
      - Creates per-user directories and locks Windows ACLs (`icacls`) on `config\` and `pgdata\`.
      - Generates unique random cryptographic secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, `luxtax_admin` and `luxtax_app` DB passwords).
      - Initializes & starts embedded PostgreSQL (`127.0.0.1`, default port `55432` with auto-fallback).
-     - Applies all **23 SQL migrations** via the pure-Node Prisma-compatible runner (`migrate-cli.js`) and creates least-privilege role `luxtax_app` (`NOSUPERUSER`, excluded from `luxtax_audit_purge`).
+     - Applies all **24 SQL migrations** via the pure-Node Prisma-compatible runner (`migrate-cli.js`) and creates least-privilege role `luxtax_app` (`NOSUPERUSER`, excluded from `luxtax_audit_purge`).
      - Seeds accounts, households, workspaces, demo data, and LM Studio routes via **stdin JSON** (`seed-cli.js` — passwords never appear in CLI arguments).
      - Starts the loopback-only NestJS API (`13001`) + Next.js standalone UI (`13002`) behind the single-port HTTP reverse proxy (`13000`) under Electron's Node runtime (`ELECTRON_RUN_AS_NODE=1`) and verifies `GET /api/health/ready`.
    - **Step 5 — Ready:** Displays provisioned account(s), local/LAN proxy URL(s), and active integrations, then opens the native Lux-Tax desktop window.
@@ -68,13 +68,13 @@ Lux-Tax ships as a self-contained Windows x64 desktop application (`Lux-Tax.exe`
 # 1. Install workspace dependencies (including Electron & electron-builder)
 pnpm install
 
-# 2. Run desktop unit tests (26 specs)
+# 2. Run desktop unit tests (30 specs)
 pnpm --filter @luxtax/desktop test
 
 # 3. Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR (EN/FR/DE)
 pnpm desktop:stage
 
-# 4. Run live end-to-end staged smoke test (embedded Postgres + 23 migrations + seed + API + Web)
+# 4. Run live end-to-end staged smoke test (embedded Postgres + 24 migrations + seed + API + Web)
 pnpm --filter @luxtax/desktop run smoke-test
 
 # 5. Build Windows NSIS installer + portable ZIP into apps/desktop/release/

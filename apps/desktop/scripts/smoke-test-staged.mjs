@@ -47,7 +47,7 @@ async function main() {
   const baseDeps = createDefaultProvisioningDeps(supervisor);
 
   // Mock only the external LM Studio download step in smoke test so we verify
-  // the real PostgreSQL + 23 migrations + seed-cli + API + Web + DB route wiring offline.
+  // the real PostgreSQL + 24 migrations + seed-cli + API + Web + DB route wiring offline.
   const deps = {
     ...baseDeps,
     setupLmStudio: async (req) => ({
@@ -96,7 +96,7 @@ async function main() {
           autoStart: false,
         },
       },
-      '0.2.10',
+      '0.2.11',
       (evt) => console.log(`  [${evt.stepId}] (${evt.status}) ${evt.message}`),
       deps,
     );

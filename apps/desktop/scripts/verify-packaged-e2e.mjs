@@ -39,6 +39,7 @@ async function main() {
   assertExists(path.join(resourcesDir, 'api', 'node_modules', '@prisma', 'client', 'package.json'), 'API bundled @prisma/client');
   assertExists(path.join(resourcesDir, 'api', 'node_modules', '.prisma', 'client', 'default.js'), 'API bundled generated .prisma/client');
   assertExists(path.join(resourcesDir, 'api', 'node_modules', 'argon2', 'prebuilds', 'win32-x64', 'argon2.glibc.node'), 'API bundled argon2 win32-x64');
+  assertExists(path.join(resourcesDir, 'api', 'fixtures', 'receipt-remuneration-2025.png'), 'API bundled golden vision fixture');
   assertExists(path.join(resourcesDir, 'web', 'apps', 'web', 'server.js'), 'Web server.js');
   assertExists(path.join(resourcesDir, 'web', 'node_modules', 'next', 'package.json'), 'Web bundled next');
   assertExists(path.join(resourcesDir, 'postgres', 'bin', 'postgres.exe'), 'Portable postgres.exe');
@@ -206,6 +207,40 @@ async function main() {
     assert.equal(modelsRes.status, 200, 'Admin must access /api/admin/models');
     const models = await modelsRes.json();
     assert.ok(models.some((m) => m.id === 'mdl-lmstudio-vision'), 'Seeded LM Studio vision model must exist');
+    assert.ok(models.some((m) => m.id === 'builtin-rule-parser' && m.runtimeKind === 'IN_PROCESS' && m.healthy === true), 'Built-in deterministic rule engine must exist and be healthy');
+    assert.ok(models.some((m) => m.id === 'builtin-tesseract-ocr' && m.runtimeKind === 'IN_PROCESS' && m.healthy === true), 'Built-in Tesseract OCR engine must exist and be healthy with bundled Tesseract');
+    assert.equal(models.some((m) => m.id === 'mdl-docling-v2' || m.id === 'mdl-paddle-v3' || m.id === 'mdl-qwen35-4b' || m.id === 'mdl-qwen3-vl-4b'), false, 'Legacy unconfigured template placeholders must not appear');
+
+    const evalsRes = await fetch(\`\${apiBaseUrl}/api/admin/evaluations\`, {
+      headers: { Authorization: \`Bearer \${adminToken}\` },
+    });
+    assert.equal(evalsRes.status, 200, 'Admin must access /api/admin/evaluations');
+    const evals = await evalsRes.json();
+    assert.deepEqual(evals, [], 'Fresh DB must report empty evaluation runs instead of hardcoded fake rows');
+
+    const evalRunRes = await fetch(\`\${apiBaseUrl}/api/admin/evaluations/run\`, {
+      method: 'POST',
+      headers: {
+        Authorization: \`Bearer \${adminToken}\`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        modelId: 'builtin-rule-parser',
+        datasetName: 'luxembourg-core-text',
+      }),
+    });
+    assert.equal(evalRunRes.status, 201, 'Running real golden text benchmark against builtin-rule-parser must succeed');
+    const evalRun = await evalRunRes.json();
+    assert.equal(evalRun.modelId, 'builtin-rule-parser');
+    assert.ok(evalRun.totalExamples >= 4, 'Golden text dataset must evaluate multiple examples');
+    assert.equal(evalRun.passedThreshold, true, 'Built-in parser must pass golden benchmark threshold');
+
+    const persistedEvalsRes = await fetch(\`\${apiBaseUrl}/api/admin/evaluations\`, {
+      headers: { Authorization: \`Bearer \${adminToken}\` },
+    });
+    assert.equal(persistedEvalsRes.status, 200);
+    const persistedEvals = await persistedEvalsRes.json();
+    assert.equal(persistedEvals.length, 1, 'Executed evaluation run must persist in PostgreSQL ai_evaluation_runs');
 
     // Verify local LM Studio loopback probe is allowed by outbound URL policy in production desktop mode
     const lmsProbeRes = await fetch(\`\${apiBaseUrl}/api/admin/models/test\`, {

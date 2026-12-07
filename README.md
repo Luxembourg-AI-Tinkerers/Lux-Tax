@@ -143,7 +143,7 @@ The workspace is organized with [pnpm workspaces](https://pnpm.io/workspaces) an
 tax-app/
 ├── apps/
 │   ├── api/
-│   │   ├── prisma/                # Schema, 23 migrations, seed
+│   │   ├── prisma/                # Schema, 24 migrations, seed
 │   │   ├── src/
 │   │   │   ├── common/            # Guards, decorators, filters, rate limiter
 │   │   │   ├── config/            # Env loading, CORS, proxy trust, runtime checks
@@ -335,13 +335,13 @@ You can also build the self-contained Windows x64 installer and portable ZIP loc
 - **Branded First-Run Setup Wizard & Auto-Seeding:** Launches automatically after installation and prompts for:
   1. **Account Type:** *Taxpayer (Personal / Single)*, *Joint Household (2 Spouses)*, *Platform Admin + Taxpayer*, or *Admin + Separate Taxpayer*.
   2. **Credentials & Tax Workspace:** Verified account(s) (hashed with Argon2id via stdin JSON — never CLI args), Household name, Tax Year (`2025` / `2026`), Tax Class (`CLASS_1` / `CLASS_1A` / `CLASS_2`), Residence, and optional starter demo data.
-  3. **Automatic Provisioning:** Generates unique per-install secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, random DB passwords), applies all 23 SQL migrations, creates a least-privilege `luxtax_app` runtime DB role (preserving append-only audit trails), locks `%LOCALAPPDATA%\Lux-Tax\config` and `pgdata` with user-only Windows ACLs, and launches directly into the workspace (zero Windows Firewall popups in loopback-only mode, or single-port Private-network access on port `13000` when LAN Access is enabled).
+  3. **Automatic Provisioning:** Generates unique per-install secrets (`JWT_ACCESS_SECRET`, `MODEL_KEY_ENCRYPTION_KEY`, random DB passwords), applies all 24 SQL migrations, creates a least-privilege `luxtax_app` runtime DB role (preserving append-only audit trails), locks `%LOCALAPPDATA%\Lux-Tax\config` and `pgdata` with user-only Windows ACLs, and launches directly into the workspace (zero Windows Firewall popups in loopback-only mode, or single-port Private-network access on port `13000` when LAN Access is enabled).
 
 ```powershell
 # Stage standalone API, Next.js standalone, portable PostgreSQL, and Tesseract OCR
 pnpm desktop:stage
 
-# Run live end-to-end smoke test against staged runtime (Postgres + 23 migrations + seed + API + Web)
+# Run live end-to-end smoke test against staged runtime (Postgres + 24 migrations + seed + API + Web)
 pnpm --filter @luxtax/desktop run smoke-test
 
 # Build Windows NSIS installer + portable ZIP into apps/desktop/release/
@@ -545,7 +545,7 @@ Measured on 2026-12-01 in this workspace:
 | API unit/integration (`apps/api/test/*.spec.ts`) | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig apps/api/tsconfig.json --test apps/api/test/*.spec.ts` | **470 collected, 468 pass, 2 skipped** without Tesseract (the two real-binary tests state why they skip) |
 | Mobile | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test apps/mobile/test/*.spec.ts` | **134 / 134** |
 | Web | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.web.json --test apps/web/test/*.spec.ts` | **93 / 93** (React 19 `react-test-renderer`, same instance as the app) |
-| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run verify:packaged` | **26 / 26** unit specs + **isolated packaged E2E test** (copies `Lux-Tax.exe` outside the repo into `%TEMP%` and runs full provisioning, retry recovery, PostgreSQL + 23 migrations, Argon2id login, API, and Next.js standalone) |
+| Desktop (`apps/desktop`) | `pnpm --filter @luxtax/desktop test` & `pnpm --filter @luxtax/desktop run verify:packaged` | **30 / 30** unit specs + **isolated packaged E2E test** (copies `Lux-Tax.exe` outside the repo into `%TEMP%` and runs full provisioning, retry recovery, PostgreSQL + 24 migrations, Argon2id login, API, and Next.js standalone) |
 
 The root scripts:
 

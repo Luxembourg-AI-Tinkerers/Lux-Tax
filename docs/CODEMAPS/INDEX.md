@@ -32,7 +32,7 @@
         ▼                       ▼                      ▼
 ┌───────────────┐      ┌─────────────────┐    ┌─────────────────────┐
 │ PostgreSQL    │      │ Tesseract CLI   │    │ Vision model        │
-│ 28 mdl/23 mig │      │ OCR (optional)  │    │ endpoints (optional)│
+│ 29 mdl/24 mig │      │ OCR (optional)  │    │ endpoints (optional)│
 │ audit trigger │      │                 │    │ + SMTP + Expo push  │
 └───────────────┘      └─────────────────┘    └─────────────────────┘
 
@@ -66,7 +66,7 @@ Shared packages:
 | [MODULES.md](MODULES.md) | Six shared packages, 14 API modules, common infrastructure, client module boundaries | "Which module owns X and what does it export?" |
 | [FILES.md](FILES.md) | Root, `apps/api`, `apps/web`, `apps/mobile`, `packages/*`, tests, docs | "What does this file do?" |
 | [backend.md](backend.md) | API boot sequence, guards, module details, configuration, test groups | API changes |
-| [database.md](database.md) | 28 models, enums, 23 migrations, constraints, lifecycle, query rules | Schema changes |
+| [database.md](database.md) | 29 models, enums, 24 migrations, constraints, lifecycle, query rules | Schema changes |
 | [frontend.md](frontend.md) | Web routes, nine dashboard tabs, 12 components, mobile screens and libraries | UI changes |
 | [integrations.md](integrations.md) | PostgreSQL, SMTP, Expo push, vision endpoints, Tesseract, deliberate non-integrations | Adding or debugging an external system |
 | [workers.md](workers.md) | Outbox state machine, retry policy, reminder sweep, what is *not* a worker | Background behaviour |
@@ -134,7 +134,7 @@ Upload (base64 JSON, ≤10 MiB decoded)
 
 | Document | Status | Notes |
 |---|---|---|
-| `README.md` | **current** | Updated for desktop v0.2.10 on 2026-12-02 |
+| `README.md` | **current** | Updated for desktop v0.2.11 on 2026-12-07 |
 | `docs/api.md` | **current** | Generated from controllers + Zod schemas |
 | `docs/CODEMAPS/*` | **current** | Eight maps: architecture, modules, files, backend, database, frontend, integrations, workers + this index |
 | `docs/document-automation.md` | **current** | Phases DA-1…DA-10 measured; route names match code |

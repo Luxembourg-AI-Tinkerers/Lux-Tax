@@ -36,7 +36,7 @@ DATABASE_URL="postgresql://postgres:postgres@localhost:5432/luxtax?schema=public
 
 ```bash
 pnpm --filter @luxtax/api prisma:generate
-pnpm --filter @luxtax/api prisma:migrate     # 23 migrations
+pnpm --filter @luxtax/api prisma:migrate     # 24 migrations
 pnpm seed
 ```
 

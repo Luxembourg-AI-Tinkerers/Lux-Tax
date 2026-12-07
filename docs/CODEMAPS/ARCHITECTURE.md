@@ -43,8 +43,8 @@ filing record. Every material action is audited.
         ▼                          ▼                       ▼
 ┌──────────────────┐      ┌────────────────────┐   ┌───────────────────────────┐
 │ PostgreSQL 15+   │      │ Tesseract CLI      │   │ SMTP relay                │
-│ 28 models        │      │ (optional)         │   │ Expo Push API             │
-│ 23 migrations    │      │ local OCR only     │   │ Vision-model endpoints    │
+│ 29 models        │      │ (optional)         │   │ Expo Push API             │
+│ 24 migrations    │      │ local OCR only     │   │ Vision-model endpoints    │
 │ audit trigger    │      └────────────────────┘   │ (all optional)            │
 └──────────────────┘                               └───────────────────────────┘
 
@@ -378,7 +378,7 @@ Every material service action
 | API dev | `pnpm --filter @luxtax/api dev` | Nest watch on `:3001` |
 | Web dev | `pnpm --filter @luxtax/web dev` | Next on `:3000` |
 | Mobile | `pnpm --filter @luxtax/mobile start` | Expo / Metro |
-| DB migrate | `pnpm --filter @luxtax/api prisma:migrate` | 23 migrations |
+| DB migrate | `pnpm --filter @luxtax/api prisma:migrate` | 24 migrations |
 | Seed | `pnpm seed` | demo accounts and workspace |
 | DB drift | `npx prisma migrate diff --from-config-datasource --to-schema apps/api/prisma/schema.prisma --exit-code` | must exit 0 |
 | Engine tests | `node .tools/node_modules/tsx/dist/cli.mjs --tsconfig tsconfig.test.json --test packages/tax-engine/test/*.spec.ts` | 214 / 214 |
