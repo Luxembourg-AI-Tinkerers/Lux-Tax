@@ -27,12 +27,16 @@ import {
   UpdateModelDto,
   TestModelConnectionDto,
   TestModelConnectionResultDto,
+  DiscoverModelsDto,
+  DiscoverModelsResultDto,
+  AssignModelRoutesResultDto,
   UpdateModelRouteDto,
 } from '@luxtax/contracts';
 import {
   createModelSchema,
   updateModelSchema,
   testModelConnectionSchema,
+  discoverModelsSchema,
   updateModelRouteSchema,
 } from '@luxtax/validation';
 
@@ -123,6 +127,29 @@ export class AdminController {
       throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid connection test payload');
     }
     return this.adminService.testModelConnection(parse.data);
+  }
+
+  @Post('models/discover')
+  async discoverModels(
+    @Body() body: DiscoverModelsDto
+  ): Promise<DiscoverModelsResultDto> {
+    const parse = discoverModelsSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid model discovery payload');
+    }
+    return this.adminService.discoverEndpointModels(parse.data);
+  }
+
+  @Post('models/:id/assign-routes')
+  async assignModelRoutes(
+    @Param('id') id: string,
+    @CurrentUser() user: any
+  ): Promise<AssignModelRoutesResultDto> {
+    return this.adminService.assignModelToCompatibleRoutes(
+      id,
+      user?.id || 'admin-system',
+      user?.email || 'admin@luxembourg-tax.local'
+    );
   }
 
   @Get('model-routes')

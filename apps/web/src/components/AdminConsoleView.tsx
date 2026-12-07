@@ -12,8 +12,11 @@ import {
   Plus,
   RefreshCw,
   ScrollText,
+  Search,
+  Server,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ import {
   EvaluationRunDto,
   AuditEventDto,
   TaxDeadlineDto,
+  DiscoveredModelEntry,
 } from '@luxtax/contracts';
 import { LUXEMBOURG_TAX_TERMS } from '@luxtax/design-tokens';
 import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
@@ -72,15 +76,26 @@ const MODEL_PRESETS: readonly ModelPreset[] = [
     description: 'High-accuracy multimodal document extraction and structured JSON generation',
   },
   {
-    name: 'Anthropic (Claude 3.5 Sonnet)',
-    displayName: 'Anthropic Claude 3.5 Sonnet',
+    name: 'Anthropic (Claude Sonnet 4)',
+    displayName: 'Anthropic Claude Sonnet 4',
     providerType: 'CUSTOM_PUBLIC',
-    modelIdentifier: 'claude-3-5-sonnet-20241022',
+    modelIdentifier: 'claude-sonnet-4-20250514',
     endpointUrl: 'https://api.anthropic.com/v1',
     capabilities: ['TEXT', 'VISION'],
     permittedDataClass: 'CUSTOMER_DOCUMENT',
     hostingRegion: 'US_EAST_1',
     description: 'Complex financial extraction and legal code cross-referencing',
+  },
+  {
+    name: 'Google Gemini (OpenAI-Compat)',
+    displayName: 'Google Gemini 2.5 Flash',
+    providerType: 'CUSTOM_PUBLIC',
+    modelIdentifier: 'gemini-2.5-flash',
+    endpointUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    capabilities: ['TEXT', 'VISION'],
+    permittedDataClass: 'CUSTOMER_DOCUMENT',
+    hostingRegion: 'GLOBAL_PUBLIC',
+    description: 'Fast multimodal document extraction and reasoning via Google Gemini OpenAI-compatible API',
   },
   {
     name: 'Groq (Llama 3.3 70B)',
@@ -103,7 +118,7 @@ const MODEL_PRESETS: readonly ModelPreset[] = [
     permittedDataClass: 'CUSTOMER_DOCUMENT',
     hostingRegion: 'EU_LOCAL',
     description:
-      'Local offline vision & document extraction via LM Studio on 127.0.0.1:1234. Use "luxtax-vision" (auto-configured by Setup Wizard) or any loaded LM Studio model key (e.g. qwen/qwen3-vl-4b, qwen/qwen3-vl-8b).',
+      'Local offline vision & document extraction via LM Studio on 127.0.0.1:1234. Use Detect Models to select any loaded LM Studio model ID (e.g. qwen/qwen3-vl-4b, qwen/qwen3-vl-8b).',
   },
   {
     name: 'Local Ollama / vLLM',
@@ -146,6 +161,7 @@ export function AdminConsoleView() {
   const [notification, setNotification] = useState<ToastMessage | null>(null);
 
   const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [editingModel, setEditingModel] = useState<ModelDefinitionDto | null>(null);
   const [registerForm, setRegisterForm] = useState<{
     displayName: string;
     providerType: 'CUSTOM_PUBLIC' | 'HOSTED' | 'PRIVATE_CLOUD' | 'LOCAL';
@@ -156,6 +172,7 @@ export function AdminConsoleView() {
     permittedDataClass: 'PUBLIC' | 'SYNTHETIC' | 'REDACTED_CUSTOMER' | 'CUSTOMER_DOCUMENT';
     hostingRegion: string;
     status: 'ACTIVE' | 'CANARY' | 'DISABLED';
+    autoAssignRoutes: boolean;
   }>({
     displayName: '',
     providerType: 'CUSTOM_PUBLIC',
@@ -166,14 +183,20 @@ export function AdminConsoleView() {
     permittedDataClass: 'CUSTOMER_DOCUMENT',
     hostingRegion: 'EU_CENTRAL_1',
     status: 'ACTIVE',
+    autoAssignRoutes: true,
   });
+  const [autoAssignTouched, setAutoAssignTouched] = useState(false);
   const [modalTestResult, setModalTestResult] = useState<{
     success: boolean;
     latencyMs: number;
     message: string;
   } | null>(null);
   const [isModalTesting, setIsModalTesting] = useState(false);
+  const [isDiscoveringModels, setIsDiscoveringModels] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<readonly DiscoveredModelEntry[]>([]);
+  const [discoverMessage, setDiscoverMessage] = useState<string | null>(null);
   const [isSubmittingModel, setIsSubmittingModel] = useState(false);
+  const [assigningModelId, setAssigningModelId] = useState<string | null>(null);
 
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
   const [probeResults, setProbeResults] = useState<
@@ -263,6 +286,25 @@ export function AdminConsoleView() {
     loadAdminData();
   }, []);
 
+  const resetModelModalForm = () => {
+    setRegisterForm({
+      displayName: '',
+      providerType: 'CUSTOM_PUBLIC',
+      modelIdentifier: '',
+      endpointUrl: '',
+      apiKey: '',
+      capabilities: ['TEXT'],
+      permittedDataClass: 'CUSTOMER_DOCUMENT',
+      hostingRegion: 'EU_CENTRAL_1',
+      status: 'ACTIVE',
+      autoAssignRoutes: true,
+    });
+    setAutoAssignTouched(false);
+    setModalTestResult(null);
+    setDiscoveredModels([]);
+    setDiscoverMessage(null);
+  };
+
   const handleApplyPreset = (preset: ModelPreset) => {
     setRegisterForm((prev) => ({
       ...prev,
@@ -273,17 +315,96 @@ export function AdminConsoleView() {
       capabilities: [...preset.capabilities],
       permittedDataClass: preset.permittedDataClass,
       hostingRegion: preset.hostingRegion,
+      autoAssignRoutes:
+        preset.permittedDataClass === 'CUSTOMER_DOCUMENT' ||
+        preset.permittedDataClass === 'REDACTED_CUSTOMER',
     }));
+    setAutoAssignTouched(false);
     setModalTestResult(null);
+    setDiscoveredModels([]);
+    setDiscoverMessage(null);
+  };
+
+  const openCreateModelModal = () => {
+    setEditingModel(null);
+    resetModelModalForm();
+    setShowRegisterModal(true);
   };
 
   const openLmStudioPresetModal = () => {
+    setEditingModel(null);
+    resetModelModalForm();
     const lmStudioPreset = MODEL_PRESETS.find((p) => p.endpointUrl === 'http://127.0.0.1:1234/v1');
     if (lmStudioPreset) {
       handleApplyPreset(lmStudioPreset);
     }
     setShowRegisterModal(true);
+  };
+
+  const openEditModelModal = (model: ModelDefinitionDto) => {
+    setEditingModel(model);
+    setRegisterForm({
+      displayName: model.displayName,
+      providerType: model.providerType,
+      modelIdentifier: model.modelIdentifier,
+      endpointUrl: model.endpointUrl ?? '',
+      apiKey: '',
+      capabilities: [...model.capabilities],
+      permittedDataClass: model.permittedDataClass,
+      hostingRegion: model.hostingRegion,
+      status: model.status,
+      autoAssignRoutes: false,
+    });
+    setAutoAssignTouched(false);
     setModalTestResult(null);
+    setDiscoveredModels([]);
+    setDiscoverMessage(null);
+    setShowRegisterModal(true);
+  };
+
+  const handleDiscoverModalModels = async () => {
+    const endpointUrl = registerForm.endpointUrl.trim();
+    if (!endpointUrl) {
+      showToast('error', 'Please enter an endpoint URL to detect models');
+      return;
+    }
+    setIsDiscoveringModels(true);
+    setDiscoverMessage(null);
+    try {
+      const res = await apiClient.discoverAdminModels({
+        endpointUrl,
+        apiKey: registerForm.apiKey.trim() || undefined,
+      });
+      if (res.data) {
+        setDiscoveredModels(res.data.models);
+        setDiscoverMessage(res.data.message);
+        if (!res.data.success) {
+          showToast('error', res.data.message);
+        }
+      } else {
+        setDiscoveredModels([]);
+        setDiscoverMessage(res.error || 'Model discovery failed');
+        showToast('error', res.error || 'Model discovery failed');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Model discovery failed';
+      setDiscoveredModels([]);
+      setDiscoverMessage(msg);
+      showToast('error', msg);
+    } finally {
+      setIsDiscoveringModels(false);
+    }
+  };
+
+  const handleSelectDiscoveredModel = (entry: DiscoveredModelEntry) => {
+    setRegisterForm((prev) => ({
+      ...prev,
+      modelIdentifier: entry.id,
+      capabilities:
+        entry.supportsVisionHint && !prev.capabilities.includes('VISION')
+          ? [...prev.capabilities, 'VISION']
+          : prev.capabilities,
+    }));
   };
 
   const handleTestModalConnection = async () => {
@@ -294,10 +415,12 @@ export function AdminConsoleView() {
     setIsModalTesting(true);
     setModalTestResult(null);
     try {
+      const trimmedKey = registerForm.apiKey.trim();
       const res = await apiClient.testAdminModel({
+        modelId: editingModel && !trimmedKey ? editingModel.id : undefined,
         endpointUrl: registerForm.endpointUrl,
         modelIdentifier: registerForm.modelIdentifier,
-        apiKey: registerForm.apiKey,
+        apiKey: trimmedKey || undefined,
       });
       if (res.data) {
         setModalTestResult({
@@ -329,43 +452,87 @@ export function AdminConsoleView() {
       showToast('error', 'Please fill in Model Name and Model Identifier');
       return;
     }
+    if (registerForm.capabilities.length === 0) {
+      showToast('error', 'Please select at least one capability');
+      return;
+    }
     setIsSubmittingModel(true);
     try {
-      const res = await apiClient.createAdminModel({
-        displayName: registerForm.displayName.trim(),
-        providerType: registerForm.providerType,
-        modelIdentifier: registerForm.modelIdentifier.trim(),
-        endpointUrl: registerForm.endpointUrl.trim() || undefined,
-        apiKey: registerForm.apiKey.trim() || undefined,
-        capabilities: registerForm.capabilities,
-        permittedDataClass: registerForm.permittedDataClass,
-        hostingRegion: registerForm.hostingRegion.trim(),
-        status: registerForm.status,
-      });
+      const trimmedKey = registerForm.apiKey.trim();
+      const res = editingModel
+        ? await apiClient.updateAdminModel(editingModel.id, {
+            displayName: registerForm.displayName.trim(),
+            providerType: registerForm.providerType,
+            modelIdentifier: registerForm.modelIdentifier.trim(),
+            endpointUrl: registerForm.endpointUrl.trim() || undefined,
+            apiKey: trimmedKey || undefined,
+            capabilities: registerForm.capabilities,
+            permittedDataClass: registerForm.permittedDataClass,
+            hostingRegion: registerForm.hostingRegion.trim(),
+            status: registerForm.status,
+          })
+        : await apiClient.createAdminModel({
+            displayName: registerForm.displayName.trim(),
+            providerType: registerForm.providerType,
+            modelIdentifier: registerForm.modelIdentifier.trim(),
+            endpointUrl: registerForm.endpointUrl.trim() || undefined,
+            apiKey: trimmedKey || undefined,
+            capabilities: registerForm.capabilities,
+            permittedDataClass: registerForm.permittedDataClass,
+            hostingRegion: registerForm.hostingRegion.trim(),
+            status: registerForm.status,
+            autoAssignRoutes: registerForm.autoAssignRoutes,
+          });
 
       if (res.error) {
-        showToast('error', `Failed to register model: ${res.error}`);
+        showToast(
+          'error',
+          `Failed to ${editingModel ? 'update' : 'register'} model: ${res.error}`,
+        );
       } else {
-        showToast('success', `Model "${registerForm.displayName}" successfully integrated and registered in catalog!`);
+        showToast(
+          'success',
+          editingModel
+            ? `Model "${registerForm.displayName}" updated.`
+            : `Model "${registerForm.displayName}" successfully integrated and registered in catalog!`,
+        );
         setShowRegisterModal(false);
-        setRegisterForm({
-          displayName: '',
-          providerType: 'CUSTOM_PUBLIC',
-          modelIdentifier: '',
-          endpointUrl: '',
-          apiKey: '',
-          capabilities: ['TEXT'],
-          permittedDataClass: 'CUSTOMER_DOCUMENT',
-          hostingRegion: 'EU_CENTRAL_1',
-          status: 'ACTIVE',
-        });
-        setModalTestResult(null);
+        setEditingModel(null);
+        resetModelModalForm();
         await loadAdminData();
       }
     } catch (err: any) {
       showToast('error', `Unexpected error: ${err.message}`);
     } finally {
       setIsSubmittingModel(false);
+    }
+  };
+
+  const handleAssignModelToRoutes = async (model: ModelDefinitionDto) => {
+    setAssigningModelId(model.id);
+    try {
+      const res = await apiClient.assignAdminModelRoutes(model.id);
+      if (res.error) {
+        showToast('error', `Failed to assign routes: ${res.error}`);
+      } else if (res.data) {
+        const { updatedTasks, skippedTasks } = res.data;
+        if (updatedTasks.length > 0) {
+          showToast(
+            'success',
+            `Assigned "${model.displayName}" as primary on ${updatedTasks.length} ${updatedTasks.length === 1 ? 'route' : 'routes'}${skippedTasks.length ? ` (${skippedTasks.length} skipped)` : ''}.`,
+          );
+        } else {
+          showToast(
+            'info',
+            `No compatible routes updated for "${model.displayName}"${skippedTasks.length ? ` (${skippedTasks.length} skipped by policy or capability)` : '.'}`,
+          );
+        }
+        await loadAdminData();
+      }
+    } catch (err: any) {
+      showToast('error', `Route assignment error: ${err.message}`);
+    } finally {
+      setAssigningModelId(null);
     }
   };
 
@@ -781,14 +948,22 @@ export function AdminConsoleView() {
       )}
 
       {/* Subtab 2: Models & Routes */}
-      {activeSubTab === 'models' && (
+      {activeSubTab === 'models' && (() => {
+        const configuredModels = models.filter(
+          (m) => m.runtimeKind === 'HTTP_ENDPOINT' || m.isCustom || Boolean(m.endpointUrl),
+        );
+        const builtInEngines = models.filter(
+          (m) => m.runtimeKind === 'IN_PROCESS' || (!m.isCustom && !m.endpointUrl),
+        );
+
+        return (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-[#161920] dark:shadow-none">
             <div className="mb-4 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-50">Provider-Neutral Model Registry</h3>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-                  Integrate public AI models (OpenAI, Anthropic, Mistral, Groq) or private local inferences with live health probes and data protection fences.
+                  Integrate public AI models (OpenAI, Anthropic, Google Gemini, Mistral, Groq) or local inference servers (LM Studio, Ollama) with live discovery, health probes, and data protection fences.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -804,10 +979,7 @@ export function AdminConsoleView() {
                 )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowRegisterModal(true);
-                    setModalTestResult(null);
-                  }}
+                  onClick={openCreateModelModal}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -816,33 +988,243 @@ export function AdminConsoleView() {
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              {[...models]
-                .sort((a, b) => Number(Boolean(b.isCustom || b.endpointUrl)) - Number(Boolean(a.isCustom || a.endpointUrl)))
-                .map((m) => {
-                const probe = probeResults[m.id];
-                const isTesting = testingModelId === m.id;
-                const hasEndpoint = Boolean(m.endpointUrl);
-                const isBuiltInTemplate = !m.isCustom && !hasEndpoint;
+            {/* Section A: Configured AI Endpoints */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200">
+                    Configured AI Endpoints
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    External cloud APIs and local LM Studio / Ollama HTTP endpoints configured by administrators.
+                  </p>
+                </div>
+                <StatusBadge tone="info">{configuredModels.length} Configured</StatusBadge>
+              </div>
 
-                return (
+              {configuredModels.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-5 text-center dark:border-zinc-700 dark:bg-zinc-900/40">
+                  <p className="mx-auto max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
+                    No external or local HTTP AI endpoints configured yet. Built-in local engines below handle standard PDFs and Tesseract OCR; connect LM Studio or a cloud provider for vision scanning and complex layouts.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={openLmStudioPresetModal}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 shadow-2xs transition hover:bg-sky-100 dark:border-sky-700/70 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+                    >
+                      <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Connect LM Studio</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openCreateModelModal}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Integrate AI Model</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {configuredModels.map((m) => {
+                    const probe = probeResults[m.id];
+                    const isTesting = testingModelId === m.id;
+                    const isAssigning = assigningModelId === m.id;
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-sky-200 bg-sky-50/20 p-4 transition dark:border-sky-800/70 dark:bg-sky-950/25"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h5 className="text-xs font-bold text-slate-900 dark:text-zinc-100">{m.displayName}</h5>
+                              <StatusBadge tone="info">HTTP ENDPOINT</StatusBadge>
+                            </div>
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+                              {m.modelIdentifier}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1">
+                            <StatusBadge
+                              tone={
+                                m.providerType === 'LOCAL'
+                                  ? 'success'
+                                  : m.providerType === 'CUSTOM_PUBLIC'
+                                  ? 'indigo'
+                                  : 'info'
+                              }
+                            >
+                              {m.providerType}
+                            </StatusBadge>
+                            <StatusBadge
+                              tone={
+                                m.status === 'ACTIVE'
+                                  ? 'success'
+                                  : m.status === 'CANARY'
+                                  ? 'warning'
+                                  : 'neutral'
+                              }
+                            >
+                              {m.status}
+                            </StatusBadge>
+                          </div>
+                        </div>
+
+                        {m.endpointUrl && (
+                          <div className="mt-2.5 break-all rounded-lg border border-slate-200 bg-white/80 p-2 font-mono text-[10px] text-slate-500 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-400">
+                            <span className="font-semibold text-slate-600 dark:text-zinc-300">Endpoint: </span>
+                            {m.endpointUrl}
+                            {m.apiKeyMasked && (
+                              <span className="ml-2 font-bold text-indigo-700 dark:text-indigo-400">
+                                [Key: {m.apiKeyMasked}]
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {m.capabilities.map((c) => (
+                            <span
+                              key={c}
+                              className="rounded-md bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                            >
+                              {c}
+                            </span>
+                          ))}
+                          <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-zinc-800 dark:text-zinc-300">
+                            Region: {m.hostingRegion}
+                          </span>
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            {m.permittedDataClass}
+                          </span>
+                        </div>
+
+                        {probe && (
+                          <div
+                            className={`mt-3 rounded-xl border p-2.5 text-[11px] ${
+                              probe.success
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-200'
+                                : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between font-bold">
+                              <span className="inline-flex items-center gap-1">
+                                {probe.success ? (
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>{probe.success ? 'Probe Reached Endpoint' : 'Probe Failed'}</span>
+                              </span>
+                              <span className="tabular-nums">{probe.latencyMs}ms</span>
+                            </div>
+                            <p className="mt-0.5 text-[10px] opacity-90">{probe.message}</p>
+                          </div>
+                        )}
+
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                m.healthy ? 'bg-emerald-500' : 'bg-rose-500'
+                              }`}
+                            />
+                            <span className="tabular-nums text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
+                              {m.healthy
+                                ? m.latencyMs
+                                  ? `Healthy (${m.latencyMs}ms)`
+                                  : 'Healthy'
+                                : 'Degraded'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {m.endpointUrl && (
+                              <button
+                                type="button"
+                                onClick={() => handlePingModel(m)}
+                                disabled={isTesting}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                              >
+                                <Activity className="h-3 w-3" aria-hidden="true" />
+                                <span>{isTesting ? 'Probing...' : 'Ping Test'}</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => openEditModelModal(m)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                              <span>Edit</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAssignModelToRoutes(m)}
+                              disabled={isAssigning || m.status !== 'ACTIVE' || !m.endpointUrl}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 shadow-2xs transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-950"
+                            >
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              <span>{isAssigning ? 'Assigning...' : 'Assign to Routes'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleModelStatus(m)}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                            >
+                              {m.status === 'ACTIVE' ? 'Disable' : 'Activate'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteModel(m)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 shadow-2xs transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300 dark:hover:bg-rose-950/65"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Section B: Built-in Local Engines */}
+            <div className="mt-6 space-y-3 border-t border-slate-200 pt-6 dark:border-zinc-800">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200">
+                    Built-in Local Engines
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Deterministic in-process PDF parsers and local OCR binaries shipped with the API runtime.
+                  </p>
+                </div>
+                <StatusBadge tone="neutral">{builtInEngines.length} Built-in</StatusBadge>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {builtInEngines.map((m) => (
                   <div
                     key={m.id}
-                    className={`rounded-xl border p-4 transition ${
-                      m.isCustom
-                        ? 'border-sky-200 bg-sky-50/20 dark:border-sky-800/70 dark:bg-sky-950/25'
-                        : 'border-slate-200 bg-slate-50/60 dark:border-zinc-800 dark:bg-zinc-900/60'
-                    }`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-zinc-800 dark:bg-zinc-900/60"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100">{m.displayName}</h4>
-                          {m.isCustom ? (
-                            <StatusBadge tone="info">CUSTOM</StatusBadge>
-                          ) : isBuiltInTemplate ? (
-                            <StatusBadge tone="neutral">TEMPLATE</StatusBadge>
-                          ) : null}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h5 className="text-xs font-bold text-slate-900 dark:text-zinc-100">{m.displayName}</h5>
+                          <StatusBadge tone="neutral">IN-PROCESS</StatusBadge>
                         </div>
                         <p className="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
                           {m.modelIdentifier}
@@ -850,48 +1232,16 @@ export function AdminConsoleView() {
                       </div>
 
                       <div className="flex flex-col items-end gap-1">
-                        <StatusBadge
-                          tone={
-                            m.providerType === 'LOCAL'
-                              ? 'success'
-                              : m.providerType === 'CUSTOM_PUBLIC'
-                              ? 'indigo'
-                              : 'info'
-                          }
-                        >
-                          {m.providerType}
-                        </StatusBadge>
-                        <StatusBadge
-                          tone={
-                            isBuiltInTemplate
-                              ? 'neutral'
-                              : m.status === 'ACTIVE'
-                              ? 'success'
-                              : m.status === 'CANARY'
-                              ? 'warning'
-                              : 'neutral'
-                          }
-                        >
-                          {isBuiltInTemplate ? 'UNCONFIGURED' : m.status}
+                        <StatusBadge tone="success">{m.providerType}</StatusBadge>
+                        <StatusBadge tone={m.status === 'ACTIVE' ? 'success' : 'neutral'}>
+                          {m.status}
                         </StatusBadge>
                       </div>
                     </div>
 
-                    {m.endpointUrl ? (
-                      <div className="mt-2.5 break-all rounded-lg border border-slate-200 bg-white/80 p-2 font-mono text-[10px] text-slate-500 dark:border-zinc-700/80 dark:bg-zinc-950/60 dark:text-zinc-400">
-                        <span className="font-semibold text-slate-600 dark:text-zinc-300">Endpoint: </span>
-                        {m.endpointUrl}
-                        {m.apiKeyMasked && (
-                          <span className="ml-2 font-bold text-indigo-700 dark:text-indigo-400">
-                            [Key: {m.apiKeyMasked}]
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <p className="mt-2.5 rounded-lg border border-dashed border-slate-200 bg-white/60 px-2.5 py-2 text-[11px] text-slate-500 dark:border-zinc-700/70 dark:bg-zinc-950/40 dark:text-zinc-400">
-                        Built-in catalog placeholder with no HTTP endpoint. Connect LM Studio or add a model endpoint above, then assign it under Task Routes.
-                      </p>
-                    )}
+                    <p className="mt-2.5 rounded-lg border border-slate-200 bg-white/70 px-2.5 py-2 text-[11px] text-slate-600 dark:border-zinc-700/70 dark:bg-zinc-950/40 dark:text-zinc-300">
+                      {m.statusDetail || 'In-process local engine available on this host.'}
+                    </p>
 
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {m.capabilities.map((c) => (
@@ -910,98 +1260,25 @@ export function AdminConsoleView() {
                       </span>
                     </div>
 
-                    {probe && (
-                      <div
-                        className={`mt-3 rounded-xl border p-2.5 text-[11px] ${
-                          probe.success
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-200'
-                            : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between font-bold">
-                          <span className="inline-flex items-center gap-1">
-                            {probe.success ? (
-                              <Check className="h-3 w-3" aria-hidden="true" />
-                            ) : (
-                              <X className="h-3 w-3" aria-hidden="true" />
-                            )}
-                            <span>{probe.success ? 'Probe Reached Endpoint' : 'Probe Failed'}</span>
-                          </span>
-                          <span className="tabular-nums">{probe.latencyMs}ms</span>
-                        </div>
-                        <p className="mt-0.5 text-[10px] opacity-90">{probe.message}</p>
-                      </div>
-                    )}
-
                     <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-zinc-800">
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`h-2 w-2 rounded-full ${
-                            isBuiltInTemplate
-                              ? 'bg-slate-400 dark:bg-zinc-500'
-                              : m.healthy
-                              ? 'bg-emerald-500'
-                              : 'bg-rose-500'
+                            m.healthy ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-zinc-500'
                           }`}
                         />
-                        <span className="tabular-nums text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
-                          {isBuiltInTemplate
-                            ? 'No endpoint configured'
-                            : m.healthy
-                            ? m.latencyMs
-                              ? `Healthy (${m.latencyMs}ms)`
-                              : 'Healthy'
-                            : 'Degraded'}
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
+                          {m.healthy ? 'Healthy' : 'Not configured'}
                         </span>
                       </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {hasEndpoint ? (
-                          <button
-                            type="button"
-                            onClick={() => handlePingModel(m)}
-                            disabled={isTesting}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                          >
-                            <Activity className="h-3 w-3" aria-hidden="true" />
-                            <span>{isTesting ? 'Probing...' : 'Ping Test'}</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={openLmStudioPresetModal}
-                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800 shadow-2xs transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
-                          >
-                            <Cpu className="h-3 w-3" aria-hidden="true" />
-                            <span>Connect LM Studio</span>
-                          </button>
-                        )}
-
-                        {m.isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleModelStatus(m)}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                          >
-                            {m.status === 'ACTIVE' ? 'Disable' : 'Activate'}
-                          </button>
-                        )}
-
-                        {m.isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteModel(m)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 shadow-2xs transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300 dark:hover:bg-rose-950/65"
-                          >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                        <Server className="h-3 w-3" aria-hidden="true" />
+                        <span>Host Runtime</span>
+                      </span>
                     </div>
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1020,6 +1297,14 @@ export function AdminConsoleView() {
             <div className="space-y-3">
               {routes.map((r) => {
                 const primaryModel = models.find((m) => m.id === r.primaryModelId);
+                const isEndpointPrimary = Boolean(primaryModel?.endpointUrl);
+                const isBuiltInPrimary = Boolean(
+                  primaryModel &&
+                    (primaryModel.runtimeKind === 'IN_PROCESS' ||
+                      (!primaryModel.isCustom && !primaryModel.endpointUrl)),
+                );
+                const isPrimaryWarning =
+                  !primaryModel || primaryModel.status !== 'ACTIVE' || !primaryModel.healthy;
 
                 return (
                   <div
@@ -1030,6 +1315,14 @@ export function AdminConsoleView() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-bold text-indigo-800 dark:text-indigo-400">{r.taskName}</span>
                         <StatusBadge tone="info">{r.maxDataClass}</StatusBadge>
+                        {isEndpointPrimary ? (
+                          <StatusBadge tone="indigo">AI Endpoint</StatusBadge>
+                        ) : isBuiltInPrimary ? (
+                          <StatusBadge tone="neutral">Built-in Local</StatusBadge>
+                        ) : null}
+                        {isPrimaryWarning && (
+                          <StatusBadge tone="warning">Primary Disabled / Unhealthy</StatusBadge>
+                        )}
                       </div>
 
                       <div className="text-[11px] text-slate-600 dark:text-zinc-400">
@@ -1064,7 +1357,8 @@ export function AdminConsoleView() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Subtab 3: Golden Evaluations */}
       {activeSubTab === 'evals' && (
@@ -1145,34 +1439,43 @@ export function AdminConsoleView() {
         </div>
       )}
 
-      {/* MODAL 1: REGISTER CUSTOM AI MODEL */}
+      {/* MODAL 1: REGISTER OR EDIT AI MODEL */}
       <Modal
         isOpen={showRegisterModal}
-        onClose={() => setShowRegisterModal(false)}
+        onClose={() => {
+          setShowRegisterModal(false);
+          setEditingModel(null);
+        }}
         titleId="register-model-modal-title"
-        title="Integrate AI Model (Public / Custom)"
-        subtitle="Configure an OpenAI, Mistral, Anthropic, Groq, or custom public inference endpoint"
+        title={editingModel ? 'Edit AI Model' : 'Integrate AI Model (Public / Custom)'}
+        subtitle={
+          editingModel
+            ? `Update ${editingModel.displayName} endpoint, credentials, and governance settings`
+            : 'Configure an OpenAI, Mistral, Anthropic, Google Gemini, Groq, LM Studio, Ollama, or custom endpoint'
+        }
         icon={<Cpu className="h-4.5 w-4.5" aria-hidden="true" />}
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
-              Quick Integration Presets
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {MODEL_PRESETS.map((p) => (
-                <button
-                  key={p.name}
-                  type="button"
-                  onClick={() => handleApplyPreset(p)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-sky-700 dark:hover:bg-sky-950/40 dark:hover:text-sky-300"
-                >
-                  {p.name}
-                </button>
-              ))}
+          {!editingModel && (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                Quick Integration Presets
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {MODEL_PRESETS.map((p) => (
+                  <button
+                    key={p.name}
+                    type="button"
+                    onClick={() => handleApplyPreset(p)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-sky-700 dark:hover:bg-sky-950/40 dark:hover:text-sky-300"
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           <form onSubmit={handleRegisterModelSubmit} className="space-y-4 text-xs">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1256,7 +1559,7 @@ export function AdminConsoleView() {
               <label htmlFor="model-endpoint-url" className="mb-1 block font-semibold text-zinc-700 dark:text-zinc-300">
                 Endpoint URL (Base or Full Probe URL)
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input
                   id="model-endpoint-url"
                   type="url"
@@ -1264,19 +1567,63 @@ export function AdminConsoleView() {
                   onChange={(e) =>
                     setRegisterForm((prev) => ({ ...prev, endpointUrl: e.target.value }))
                   }
-                  placeholder="https://api.mistral.ai/v1 or https://api.openai.com/v1"
-                  className="flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
+                  placeholder="https://api.mistral.ai/v1 or http://127.0.0.1:1234/v1"
+                  className="min-w-48 flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
                 />
                 <button
                   type="button"
+                  onClick={handleDiscoverModalModels}
+                  disabled={isDiscoveringModels || !registerForm.endpointUrl.trim()}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 shadow-2xs transition hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+                >
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isDiscoveringModels ? 'Detecting...' : 'Detect Models'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleTestModalConnection}
-                  disabled={isModalTesting || !registerForm.endpointUrl}
+                  disabled={isModalTesting || !registerForm.endpointUrl.trim()}
                   className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 shadow-2xs transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
                   <Activity className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{isModalTesting ? 'Probing...' : 'Test Probe'}</span>
                 </button>
               </div>
+              {(discoverMessage || discoveredModels.length > 0) && (
+                <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+                  {discoverMessage && (
+                    <p className="text-[11px] font-medium text-slate-700 dark:text-zinc-300">
+                      {discoverMessage}
+                    </p>
+                  )}
+                  {discoveredModels.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {discoveredModels.map((entry) => {
+                        const isSelected = registerForm.modelIdentifier === entry.id;
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => handleSelectDiscoveredModel(entry)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
+                              isSelected
+                                ? 'border-sky-500 bg-sky-50 font-bold text-sky-900 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-200'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-sky-700'
+                            }`}
+                          >
+                            <span>{entry.id}</span>
+                            {entry.supportsVisionHint && (
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300">
+                                Vision
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1290,11 +1637,17 @@ export function AdminConsoleView() {
                 onChange={(e) =>
                   setRegisterForm((prev) => ({ ...prev, apiKey: e.target.value }))
                 }
-                placeholder="sk-..."
+                placeholder={
+                  editingModel?.apiKeyMasked
+                    ? `Leave blank to preserve existing key (${editingModel.apiKeyMasked})`
+                    : 'sk-...'
+                }
                 className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
               />
               <p className="mt-1 text-[10px] text-zinc-500 dark:text-zinc-400">
-                Keys are stored encrypted/protected on the server and never exposed to the frontend browser client.
+                {editingModel
+                  ? 'Leave blank to preserve the existing encrypted server-side key. Enter a new key only to replace it.'
+                  : 'Keys are stored encrypted/protected on the server and never exposed to the frontend browser client.'}
               </p>
             </div>
 
@@ -1322,12 +1675,20 @@ export function AdminConsoleView() {
                 <select
                   id="model-data-class"
                   value={registerForm.permittedDataClass}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextClass = e.target.value as
+                      | 'PUBLIC'
+                      | 'SYNTHETIC'
+                      | 'REDACTED_CUSTOMER'
+                      | 'CUSTOMER_DOCUMENT';
                     setRegisterForm((prev) => ({
                       ...prev,
-                      permittedDataClass: e.target.value as any,
-                    }))
-                  }
+                      permittedDataClass: nextClass,
+                      autoAssignRoutes: autoAssignTouched
+                        ? prev.autoAssignRoutes
+                        : nextClass === 'CUSTOMER_DOCUMENT' || nextClass === 'REDACTED_CUSTOMER',
+                    }));
+                  }}
                   className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
                 >
                   <option value="CUSTOMER_DOCUMENT">CUSTOMER_DOCUMENT (Strict Personal Data)</option>
@@ -1393,10 +1754,34 @@ export function AdminConsoleView() {
               </div>
             </div>
 
+            {!editingModel && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+                <input
+                  id="model-auto-assign-routes"
+                  type="checkbox"
+                  checked={registerForm.autoAssignRoutes}
+                  onChange={(e) => {
+                    setAutoAssignTouched(true);
+                    setRegisterForm((prev) => ({
+                      ...prev,
+                      autoAssignRoutes: e.target.checked,
+                    }));
+                  }}
+                  className="rounded border-zinc-300 text-zinc-950 focus:ring-zinc-950 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+                <span className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Automatically assign as primary on compatible Task Routes
+                </span>
+              </label>
+            )}
+
             <div className="flex items-center justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-800">
               <button
                 type="button"
-                onClick={() => setShowRegisterModal(false)}
+                onClick={() => {
+                  setShowRegisterModal(false);
+                  setEditingModel(null);
+                }}
                 className="rounded-xl border border-zinc-200 bg-white px-4 py-2 font-semibold text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 Cancel
@@ -1407,7 +1792,15 @@ export function AdminConsoleView() {
                 className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2 font-semibold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
               >
                 {isSubmittingModel && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                <span>{isSubmittingModel ? 'Registering Model...' : 'Register & Save Model'}</span>
+                <span>
+                  {editingModel
+                    ? isSubmittingModel
+                      ? 'Saving Changes...'
+                      : 'Save Model Changes'
+                    : isSubmittingModel
+                    ? 'Registering Model...'
+                    : 'Register & Save Model'}
+                </span>
               </button>
             </div>
           </form>
@@ -1501,7 +1894,7 @@ export function AdminConsoleView() {
                   id="route-timeout"
                   type="number"
                   min={500}
-                  max={60000}
+                  max={180000}
                   step={500}
                   value={routeForm.timeoutMs}
                   onChange={(e) =>

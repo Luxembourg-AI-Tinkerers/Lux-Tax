@@ -41,6 +41,9 @@ import {
   UpdateModelDto,
   TestModelConnectionDto,
   TestModelConnectionResultDto,
+  DiscoverModelsDto,
+  DiscoverModelsResultDto,
+  AssignModelRoutesResultDto,
   UpdateModelRouteDto,
   FreelanceBusinessProfileDto,
   UpdateFreelanceProfileDto,
@@ -678,6 +681,19 @@ export class LuxTaxApiClient {
     return this.request<TestModelConnectionResultDto>('/api/admin/models/test', {
       method: 'POST',
       body: JSON.stringify(body),
+    });
+  }
+
+  async discoverAdminModels(body: DiscoverModelsDto) {
+    return this.request<DiscoverModelsResultDto>('/api/admin/models/discover', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  async assignAdminModelRoutes(id: string) {
+    return this.request<AssignModelRoutesResultDto>(`/api/admin/models/${id}/assign-routes`, {
+      method: 'POST',
     });
   }
 

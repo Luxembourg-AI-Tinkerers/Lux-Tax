@@ -10,6 +10,7 @@ export const createModelSchema = z.object({
   endpointUrl: z.string().url().optional().or(z.literal('')),
   apiKey: z.string().optional(),
   status: z.enum(['ACTIVE', 'CANARY', 'DISABLED']).optional().default('ACTIVE'),
+  autoAssignRoutes: z.boolean().optional(),
 });
 
 export type CreateModelInput = z.infer<typeof createModelSchema>;
@@ -38,6 +39,13 @@ export const testModelConnectionSchema = z.object({
 });
 
 export type TestModelConnectionInput = z.infer<typeof testModelConnectionSchema>;
+
+export const discoverModelsSchema = z.object({
+  endpointUrl: z.string().url(),
+  apiKey: z.string().optional(),
+});
+
+export type DiscoverModelsInput = z.infer<typeof discoverModelsSchema>;
 
 export const updateModelRouteSchema = z.object({
   primaryModelId: z.string().min(1),

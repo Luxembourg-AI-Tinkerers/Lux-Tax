@@ -54,6 +54,30 @@ export interface CreateModelDto {
   readonly endpointUrl?: string;
   readonly apiKey?: string;
   readonly status?: 'ACTIVE' | 'CANARY' | 'DISABLED';
+  readonly autoAssignRoutes?: boolean;
+}
+
+export interface DiscoverModelsDto {
+  readonly endpointUrl: string;
+  readonly apiKey?: string;
+}
+
+export interface DiscoveredModelEntry {
+  readonly id: string;
+  readonly supportsVisionHint: boolean;
+}
+
+export interface DiscoverModelsResultDto {
+  readonly success: boolean;
+  readonly latencyMs: number;
+  readonly models: readonly DiscoveredModelEntry[];
+  readonly message: string;
+}
+
+export interface AssignModelRoutesResultDto {
+  readonly modelId: string;
+  readonly updatedTasks: readonly string[];
+  readonly skippedTasks: readonly { readonly taskName: string; readonly reason: string }[];
 }
 
 export interface UpdateModelDto {

@@ -14,6 +14,10 @@ import {
   UpdateModelDto,
   TestModelConnectionDto,
   TestModelConnectionResultDto,
+  DiscoverModelsDto,
+  DiscoveredModelEntry,
+  DiscoverModelsResultDto,
+  AssignModelRoutesResultDto,
   UpdateModelRouteDto,
 } from '@luxtax/contracts';
 import * as crypto from 'crypto';
@@ -33,10 +37,65 @@ import {
   type RouteModelRole,
 } from './data-class-policy';
 import {
+  BUILTIN_RULE_PARSER_ID,
+  BUILTIN_TESSERACT_OCR_ID,
   DEFAULT_BUILT_IN_ROUTES,
   getBuiltInEngines,
   migrateLegacyAiRoutes,
 } from './builtin-engines';
+
+const VISION_HINT_PATTERN =
+  /(?:^|[-_/:])(vl|vision|gpt-4o|gpt-4\.1|claude|gemini|pixtral|llava|minicpm-v|qwen[\d.]*-vl)/i;
+
+const VISION_REQUIRED_TASKS: ReadonlySet<string> = new Set([
+  'document.ocr.receipt_scan',
+  'document.extract.business_expense',
+]);
+
+function buildProbeHeaders(apiKey: string | undefined, isAnthropic: boolean): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (apiKey) {
+    if (isAnthropic) {
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+    }
+  }
+  return headers;
+}
+
+function extractDiscoveredModelIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const obj = payload as {
+    data?: Array<{ id?: unknown }>;
+    models?: Array<{ id?: unknown; name?: unknown }>;
+  };
+
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  const pushId = (candidate: unknown) => {
+    if (typeof candidate !== 'string') return;
+    const trimmed = candidate.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ids.push(trimmed);
+  };
+
+  if (Array.isArray(obj.data)) {
+    for (const entry of obj.data) {
+      pushId(entry?.id);
+    }
+  }
+  if (Array.isArray(obj.models)) {
+    for (const entry of obj.models) {
+      pushId(typeof entry?.id === 'string' ? entry.id : entry?.name);
+    }
+  }
+  return ids;
+}
 
 /** Shown for an encrypted key: the plaintext never leaves the call path. */
 const MASKED_API_KEY = '••••••••';
@@ -375,8 +434,11 @@ export class AdminService implements OnModuleInit {
   ): Promise<ModelDefinitionDto> {
     const slug = dto.displayName.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 20);
     const id = `mdl-${slug}-${crypto.randomBytes(3).toString('hex')}`;
+    const endpointUrl = dto.endpointUrl?.trim() || undefined;
+    const trimmedApiKey = dto.apiKey?.trim();
     // Fail closed: without MODEL_KEY_ENCRYPTION_KEY the key is refused, not stored raw.
-    const storedApiKey = dto.apiKey ? encryptForStorage(dto.apiKey) : null;
+    const storedApiKey = trimmedApiKey ? encryptForStorage(trimmedApiKey) : null;
+    const status = dto.status || 'ACTIVE';
 
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO custom_ai_models (
@@ -386,12 +448,12 @@ export class AdminService implements OnModuleInit {
       dto.displayName,
       dto.providerType,
       dto.modelIdentifier,
-      dto.endpointUrl || null,
+      endpointUrl || null,
       storedApiKey,
       JSON.stringify(dto.capabilities),
       dto.permittedDataClass,
       dto.hostingRegion,
-      dto.status || 'ACTIVE',
+      status,
       true,
       true,
       0,
@@ -420,6 +482,14 @@ export class AdminService implements OnModuleInit {
       console.warn('Could not record audit event for model creation:', e);
     }
 
+    if (dto.autoAssignRoutes && status === 'ACTIVE' && endpointUrl) {
+      try {
+        await this.assignModelToCompatibleRoutes(id, actorId, actorEmail);
+      } catch (e) {
+        console.warn('Could not auto-assign routes for created model:', e);
+      }
+    }
+
     return {
       id,
       displayName: dto.displayName,
@@ -428,11 +498,12 @@ export class AdminService implements OnModuleInit {
       capabilities: dto.capabilities,
       permittedDataClass: dto.permittedDataClass,
       hostingRegion: dto.hostingRegion,
-      status: dto.status || 'ACTIVE',
+      status,
       healthy: true,
-      endpointUrl: dto.endpointUrl,
+      endpointUrl,
       apiKeyMasked: maskStoredApiKey(storedApiKey),
       isCustom: true,
+      runtimeKind: 'HTTP_ENDPOINT',
     };
   }
 
@@ -455,9 +526,11 @@ export class AdminService implements OnModuleInit {
     const displayName = dto.displayName ?? current.display_name;
     const providerType = dto.providerType ?? current.provider_type;
     const modelIdentifier = dto.modelIdentifier ?? current.model_identifier;
-    const endpointUrl = dto.endpointUrl !== undefined ? dto.endpointUrl : current.endpoint_url;
-    const apiKey = dto.apiKey === undefined ? current.api_key :
-      dto.apiKey === '' ? '' : encryptForStorage(dto.apiKey);
+    const endpointUrl =
+      dto.endpointUrl !== undefined ? dto.endpointUrl.trim() || null : current.endpoint_url;
+    // M2: blank/undefined preserves the existing encrypted key; only non-empty input re-encrypts.
+    const trimmedApiKey = dto.apiKey?.trim();
+    const apiKey = !trimmedApiKey ? current.api_key : encryptForStorage(trimmedApiKey);
     const capabilities = dto.capabilities ? JSON.stringify(dto.capabilities) : JSON.stringify(current.capabilities);
     const permittedDataClass = dto.permittedDataClass ?? current.permitted_data_class;
     const hostingRegion = dto.hostingRegion ?? current.hosting_region;
@@ -531,6 +604,7 @@ export class AdminService implements OnModuleInit {
       endpointUrl: endpointUrl || undefined,
       apiKeyMasked: maskStoredApiKey(apiKey),
       isCustom: true,
+      runtimeKind: 'HTTP_ENDPOINT',
     };
   }
 
@@ -680,17 +754,7 @@ export class AdminService implements OnModuleInit {
     const { probeUrl, chatUrl, isAnthropic } = probeTarget;
 
     try {
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-      };
-      if (apiKey) {
-        if (isAnthropic) {
-          headers['x-api-key'] = apiKey;
-          headers['anthropic-version'] = '2023-06-01';
-        } else {
-          headers['Authorization'] = `Bearer ${apiKey}`;
-        }
-      }
+      const headers = buildProbeHeaders(apiKey, isAnthropic);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 6000);
@@ -819,6 +883,197 @@ export class AdminService implements OnModuleInit {
         timestamp: new Date().toISOString(),
       };
     }
+  }
+
+  async discoverEndpointModels(dto: DiscoverModelsDto): Promise<DiscoverModelsResultDto> {
+    const endpointUrl = dto.endpointUrl?.trim() ?? '';
+    const probeTarget = await resolveAllowedProbeTargets(endpointUrl);
+    if (!probeTarget.allowed) {
+      return {
+        success: false,
+        latencyMs: 0,
+        models: [],
+        message: `Endpoint blocked by the outbound URL policy: ${probeTarget.reason}.`,
+      };
+    }
+
+    const startTime = Date.now();
+    const apiKey = dto.apiKey?.trim();
+    const headers = buildProbeHeaders(apiKey, probeTarget.isAnthropic);
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+      const response = await fetch(probeTarget.probeUrl, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+        redirect: 'manual',
+      }).finally(() => clearTimeout(timeoutId));
+
+      const latencyMs = Date.now() - startTime;
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location') ?? 'an unstated location';
+        return {
+          success: false,
+          latencyMs,
+          models: [],
+          message: `Endpoint answered with a redirect (HTTP ${response.status} to ${location}); discovery does not follow redirects.`,
+        };
+      }
+
+      if (!response.ok) {
+        const message =
+          response.status === 401 || response.status === 403
+            ? `Endpoint reached, but authorization failed (HTTP ${response.status}). Check API key.`
+            : `Server returned HTTP ${response.status} (${response.statusText})`;
+        return {
+          success: false,
+          latencyMs,
+          models: [],
+          message,
+        };
+      }
+
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        return {
+          success: false,
+          latencyMs,
+          models: [],
+          message: 'Endpoint responded with invalid JSON.',
+        };
+      }
+
+      const discovered: DiscoveredModelEntry[] = extractDiscoveredModelIds(payload).map((id) => ({
+        id,
+        supportsVisionHint: VISION_HINT_PATTERN.test(id),
+      }));
+
+      const message =
+        discovered.length === 0
+          ? 'Server is online, but no models are currently loaded. Load a model in LM Studio or check provider permissions.'
+          : `Discovered ${discovered.length} ${discovered.length === 1 ? 'model' : 'models'} in ${latencyMs}ms.`;
+
+      return {
+        success: true,
+        latencyMs,
+        models: discovered,
+        message,
+      };
+    } catch (err: any) {
+      const latencyMs = Date.now() - startTime;
+      let errMsg = err?.message || 'Model discovery failed';
+      if (err?.name === 'AbortError') {
+        errMsg = 'Connection timed out after 6000ms';
+      } else if (err?.cause?.code === 'ECONNREFUSED') {
+        errMsg = 'Connection refused. Host is unreachable or offline.';
+      } else if (err?.cause?.code === 'ENOTFOUND') {
+        errMsg = 'Host not found. Check endpoint domain name.';
+      }
+      return {
+        success: false,
+        latencyMs,
+        models: [],
+        message: errMsg,
+      };
+    }
+  }
+
+  async assignModelToCompatibleRoutes(
+    modelId: string,
+    actorId: string,
+    actorEmail?: string,
+  ): Promise<AssignModelRoutesResultDto> {
+    const models = await this.getModels();
+    const model = models.find((m) => m.id === modelId);
+    if (!model) {
+      throw new NotFoundException(`Model ${modelId} not found`);
+    }
+    if (model.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        `Model ${modelId} must be ACTIVE before assigning to task routes (current status: ${model.status}).`,
+      );
+    }
+    if (!model.endpointUrl) {
+      throw new BadRequestException(`Model ${modelId} has no configured endpoint URL.`);
+    }
+
+    const routes = await this.getModelRoutes();
+    const updatedTasks: string[] = [];
+    const skippedTasks: Array<{ taskName: string; reason: string }> = [];
+    const hasText = model.capabilities.includes('TEXT');
+    const hasVision = model.capabilities.includes('VISION');
+
+    for (const route of routes) {
+      const isVisionTask = VISION_REQUIRED_TASKS.has(route.taskName);
+      if (isVisionTask) {
+        if (!hasVision) {
+          skippedTasks.push({ taskName: route.taskName, reason: 'Requires VISION capability' });
+          continue;
+        }
+      } else if (route.taskName === 'return.missing_information') {
+        if (!hasText) {
+          skippedTasks.push({ taskName: route.taskName, reason: 'Requires TEXT capability' });
+          continue;
+        }
+      } else if (!hasText && !hasVision) {
+        skippedTasks.push({ taskName: route.taskName, reason: 'Requires TEXT or VISION capability' });
+        continue;
+      }
+
+      const violation = routeDataClassViolation(
+        { taskName: route.taskName, maxDataClass: route.maxDataClass },
+        { modelId: model.id, permittedDataClass: model.permittedDataClass, role: 'primary' },
+      );
+      if (violation) {
+        skippedTasks.push({ taskName: route.taskName, reason: violation });
+        continue;
+      }
+
+      const fallbackModelIds = isVisionTask ? [BUILTIN_TESSERACT_OCR_ID] : [BUILTIN_RULE_PARSER_ID];
+      const timeoutMs = model.providerType === 'LOCAL' ? Math.max(route.timeoutMs, 90_000) : route.timeoutMs;
+
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE custom_ai_routes SET primary_model_id = $1, fallback_model_ids = $2::jsonb, timeout_ms = $3, updated_at = NOW() WHERE id = $4;`,
+        model.id,
+        JSON.stringify(fallbackModelIds),
+        timeoutMs,
+        route.id,
+      );
+
+      try {
+        await this.prisma.auditEvent.create({
+          data: {
+            actorId,
+            actorEmail,
+            eventType: AuditEventType.FACT_UPDATED,
+            entityType: 'AI_ROUTE',
+            entityId: route.id,
+            description: `Auto-assigned AI route ${route.taskName}: Primary -> ${model.id}, Fallbacks -> ${fallbackModelIds.join(', ')}`,
+            newValue: {
+              taskName: route.taskName,
+              primaryModelId: model.id,
+              fallbackModelIds,
+              timeoutMs,
+            },
+          },
+        });
+      } catch (e) {
+        console.warn('Could not record audit event for route auto-assignment:', e);
+      }
+
+      updatedTasks.push(route.taskName);
+    }
+
+    return {
+      modelId: model.id,
+      updatedTasks,
+      skippedTasks,
+    };
   }
 
   private probeFailure(
