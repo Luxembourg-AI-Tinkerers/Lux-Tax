@@ -17,16 +17,16 @@
     "@luxtax/validation": "workspace:*",
     "clsx": "^2.1.1",
     "lucide-react": "^0.475.0",
-    "next": "^16.4.6",
+    "next": "^16.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@luxtax/config": "workspace:*",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.13.9",
-    "@types/react": "^19.1.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.1.1",
     "postcss": "^8.5.34",
     "react-test-renderer": "^19.3.1",
