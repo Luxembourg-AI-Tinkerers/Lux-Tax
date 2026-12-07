@@ -96,6 +96,7 @@ export type ProbeTargetDecision =
       readonly allowed: true;
       readonly probeUrl: string;
       readonly chatUrl: string | null;
+      readonly messagesUrl: string | null;
       readonly isAnthropic: boolean;
     }
   | { readonly allowed: false; readonly reason: string };
@@ -472,10 +473,12 @@ export async function resolveAllowedProbeTargets(
   if (!dnsDecision.allowed) return dnsDecision;
 
   const safeHostname = new URL(safeOrigin).hostname;
+  const isAnthropic = matchesDomain(safeHostname, 'anthropic.com');
   return {
     allowed: true,
     probeUrl,
     chatUrl: pathSpec.chatPath ? `${safeOrigin}${pathSpec.chatPath}` : null,
-    isAnthropic: matchesDomain(safeHostname, 'anthropic.com'),
+    messagesUrl: isAnthropic ? `${safeOrigin}/v1/messages` : null,
+    isAnthropic,
   };
 }

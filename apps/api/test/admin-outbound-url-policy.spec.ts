@@ -264,6 +264,7 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     if (mistral.allowed) {
       assert.strictEqual(mistral.probeUrl, 'https://api.mistral.ai/v1/models');
       assert.strictEqual(mistral.chatUrl, 'https://api.mistral.ai/v1/chat/completions');
+      assert.strictEqual(mistral.messagesUrl, null);
       assert.strictEqual(mistral.isAnthropic, false);
     }
 
@@ -274,7 +275,20 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     assert.strictEqual(anthropic.allowed, true);
     if (anthropic.allowed) {
       assert.strictEqual(anthropic.probeUrl, 'https://api.anthropic.com/v1/models');
+      assert.strictEqual(anthropic.messagesUrl, 'https://api.anthropic.com/v1/messages');
       assert.strictEqual(anthropic.isAnthropic, true);
+    }
+
+    const anthropicMessages = await resolveAllowedProbeTargets('https://api.anthropic.com/v1/messages', {
+      production: true,
+      resolveHost: resolveTo('104.18.2.2'),
+    });
+    assert.strictEqual(anthropicMessages.allowed, true);
+    if (anthropicMessages.allowed) {
+      assert.strictEqual(anthropicMessages.probeUrl, 'https://api.anthropic.com/v1/models');
+      assert.strictEqual(anthropicMessages.chatUrl, null);
+      assert.strictEqual(anthropicMessages.messagesUrl, 'https://api.anthropic.com/v1/messages');
+      assert.strictEqual(anthropicMessages.isAnthropic, true);
     }
 
     const groq = await resolveAllowedProbeTargets('https://api.groq.com/openai/v1/chat/completions', {
@@ -285,6 +299,7 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     if (groq.allowed) {
       assert.strictEqual(groq.probeUrl, 'https://api.groq.com/openai/v1/models');
       assert.strictEqual(groq.chatUrl, 'https://api.groq.com/openai/v1/chat/completions');
+      assert.strictEqual(groq.messagesUrl, null);
     }
 
     // Arbitrary public host not in provider allowlist or MODEL_ALLOWED_ORIGINS is refused.
@@ -305,6 +320,7 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     if (customAllowed.allowed) {
       assert.strictEqual(customAllowed.probeUrl, 'https://llm.corp.example/api/v1/models');
       assert.strictEqual(customAllowed.chatUrl, 'https://llm.corp.example/api/v1/chat/completions');
+      assert.strictEqual(customAllowed.messagesUrl, null);
     }
 
     // Non-probe paths on an allowlisted host are refused (prevents partial SSRF).
@@ -323,6 +339,7 @@ describe('Outbound URL policy for admin model probes (M1)', () => {
     assert.strictEqual(desktopLms.allowed, true);
     if (desktopLms.allowed) {
       assert.strictEqual(desktopLms.probeUrl, 'http://127.0.0.1:1234/v1/models');
+      assert.strictEqual(desktopLms.messagesUrl, null);
     }
   });
 });

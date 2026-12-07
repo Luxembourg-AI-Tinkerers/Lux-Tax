@@ -285,6 +285,14 @@ export function resolveChatCompletionsUrl(endpointUrl: string): string {
   const trimmed = endpointUrl.trim().replace(/\/+$/, '');
   if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
   if (/\/v1$/i.test(trimmed)) return `${trimmed}/chat/completions`;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.pathname === '' || parsed.pathname === '/') && !parsed.search && !parsed.hash) {
+      return `${trimmed}/v1/chat/completions`;
+    }
+  } catch {
+    // Non-URL inputs fall through unchanged.
+  }
   return trimmed;
 }
 

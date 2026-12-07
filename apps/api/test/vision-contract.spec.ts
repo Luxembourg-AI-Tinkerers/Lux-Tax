@@ -258,6 +258,21 @@ describe('vision contract — OpenAI / LM Studio endpoint and schema', () => {
     );
   });
 
+  test('normalizes bare origins without /v1 to /v1/chat/completions', () => {
+    assert.equal(
+      resolveChatCompletionsUrl('http://127.0.0.1:1234'),
+      'http://127.0.0.1:1234/v1/chat/completions',
+    );
+    assert.equal(
+      resolveChatCompletionsUrl('http://127.0.0.1:1234/'),
+      'http://127.0.0.1:1234/v1/chat/completions',
+    );
+    assert.equal(
+      resolveChatCompletionsUrl('https://api.openai.com'),
+      'https://api.openai.com/v1/chat/completions',
+    );
+  });
+
   test('preserves URLs that already point at /chat/completions or custom paths', () => {
     assert.equal(
       resolveChatCompletionsUrl('http://127.0.0.1:1234/v1/chat/completions'),

@@ -105,6 +105,31 @@ function encryptForStorage(plaintext: string): string {
 
 const DEFAULT_ROUTES: readonly ModelRouteDto[] = DEFAULT_BUILT_IN_ROUTES;
 
+/** Server-only model representation including the decrypted runtime credential. */
+export interface CallableModel extends ModelDefinitionDto {
+  readonly decryptedApiKey?: string;
+}
+
+function mapCustomModelRow(row: any): ModelDefinitionDto {
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    providerType: row.provider_type,
+    modelIdentifier: row.model_identifier,
+    capabilities: typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities,
+    permittedDataClass: row.permitted_data_class,
+    hostingRegion: row.hosting_region,
+    status: row.status,
+    healthy: Boolean(row.healthy),
+    endpointUrl: row.endpoint_url || undefined,
+    apiKeyMasked: maskStoredApiKey(row.api_key),
+    isCustom: true,
+    runtimeKind: 'HTTP_ENDPOINT',
+    latencyMs: row.latency_ms || undefined,
+    lastTestedAt: row.last_tested_at ? new Date(row.last_tested_at).toISOString() : undefined,
+  };
+}
+
 @Injectable()
 export class AdminService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
@@ -295,25 +320,48 @@ export class AdminService implements OnModuleInit {
         'SELECT * FROM custom_ai_models ORDER BY created_at DESC;'
       );
 
-      const customModels: ModelDefinitionDto[] = (customRows || []).map((row) => ({
-        id: row.id,
-        displayName: row.display_name,
-        providerType: row.provider_type,
-        modelIdentifier: row.model_identifier,
-        capabilities: typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities,
-        permittedDataClass: row.permitted_data_class,
-        hostingRegion: row.hosting_region,
-        status: row.status,
-        healthy: Boolean(row.healthy),
-        endpointUrl: row.endpoint_url || undefined,
-        apiKeyMasked: maskStoredApiKey(row.api_key),
-        isCustom: true,
-        runtimeKind: 'HTTP_ENDPOINT',
-        latencyMs: row.latency_ms || undefined,
-        lastTestedAt: row.last_tested_at ? new Date(row.last_tested_at).toISOString() : undefined,
-      }));
+      const customModels: ModelDefinitionDto[] = (customRows || []).map(mapCustomModelRow);
 
       return [...getBuiltInEngines(), ...customModels];
+    } catch (err) {
+      console.warn('Error reading custom_ai_models, returning built-in models:', err);
+      return getBuiltInEngines();
+    }
+  }
+
+  /**
+   * Server-only internal registry view attaching decrypted API keys for runtime
+   * model invocation. Never expose this method on `AdminController`.
+   */
+  async getCallableModels(): Promise<readonly CallableModel[]> {
+    try {
+      const customRows = await this.prisma.$queryRawUnsafe<any[]>(
+        'SELECT * FROM custom_ai_models ORDER BY created_at DESC;'
+      );
+
+      const callableCustomModels: CallableModel[] = (customRows || []).map((row) => {
+        const base = mapCustomModelRow(row);
+        if (!row.api_key) {
+          return base;
+        }
+        const decrypted = decryptModelApiKey(row.api_key);
+        if (decrypted === null) {
+          console.warn(
+            `Cannot decrypt stored API key for model ${row.id}; disabling model for runtime inference.`,
+          );
+          return {
+            ...base,
+            status: 'DISABLED',
+            decryptedApiKey: undefined,
+          };
+        }
+        return {
+          ...base,
+          decryptedApiKey: decrypted,
+        };
+      });
+
+      return [...getBuiltInEngines(), ...callableCustomModels];
     } catch (err) {
       console.warn('Error reading custom_ai_models, returning built-in models:', err);
       return getBuiltInEngines();
