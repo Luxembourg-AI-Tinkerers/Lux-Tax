@@ -96,7 +96,7 @@ async function main() {
           autoStart: false,
         },
       },
-      '0.2.11',
+      '0.2.12',
       (evt) => console.log(`  [${evt.stepId}] (${evt.status}) ${evt.message}`),
       deps,
     );

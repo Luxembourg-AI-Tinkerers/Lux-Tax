@@ -283,6 +283,24 @@ async function main() {
     const households = await hhRes.json();
     assert.equal(households[0]?.name, 'Dupont Packaged Household');
 
+    // Regression: Tax Profile questionnaire must return promptly even when LM Studio is wired to return.missing_information
+    const wsRes = await fetch(\`\${apiBaseUrl}/api/households/\${households[0].id}/workspaces\`, {
+      headers: { Authorization: \`Bearer \${userToken}\` },
+    });
+    assert.equal(wsRes.status, 200);
+    const workspaces = await wsRes.json();
+    assert.ok(workspaces[0]?.id, 'Seeded taxpayer workspace must exist');
+    const qStart = Date.now();
+    const qRes = await fetch(\`\${apiBaseUrl}/api/workspaces/\${workspaces[0].id}/questionnaire\`, {
+      headers: { Authorization: \`Bearer \${userToken}\` },
+    });
+    const qElapsedMs = Date.now() - qStart;
+    assert.equal(qRes.status, 200, 'GET /questionnaire must return 200');
+    assert.ok(qElapsedMs < 5000, \`Tax Profile questionnaire must not block on LLM inference (took \${qElapsedMs}ms)\`);
+    const qBody = await qRes.json();
+    assert.ok(qBody.answers && qBody.readiness, 'Questionnaire response must include answers and readiness');
+    console.log(\`PASS: Tax Profile questionnaire loaded non-blocking in \${qElapsedMs}ms.\`);
+
     // --- SCENARIO 3: In-place Upgrade & Reconfigure (preserves accounts, passwords, secrets, households) ---
     console.log('\\n--- Attempt 3 (In-Place Upgrade): detecting previous install, preserving DB/secrets/accounts, syncing AI routes ---');
     const preUpgradeEnv = readDesktopEnvFile(paths.desktopEnvPath);

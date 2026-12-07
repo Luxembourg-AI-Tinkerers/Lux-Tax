@@ -114,7 +114,7 @@ interface Window {
   let tesseractBundled = false;
   let wizardMode: 'fresh' | 'update' | 'add-account' = 'fresh';
   let existingInstall: ExistingInstallationContext | null = null;
-  let currentAppVersion = '0.2.11';
+  let currentAppVersion = '0.2.12';
 
   const byId = <T extends HTMLElement>(id: string): T => {
     const el = document.getElementById(id);
