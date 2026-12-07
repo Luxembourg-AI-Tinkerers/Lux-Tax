@@ -208,6 +208,50 @@ describe('scoreEvaluationExamples (pure scoring)', () => {
     assert.equal(hallucinating.schemaValidRate, 0.6667);
     assert.equal(hallucinating.passedThreshold, false);
   });
+
+  test('flags empty/whitespace field values and prototype keys like "constructor" instead of accepting them', () => {
+    const emptyVal = scoreEvaluationExamples([
+      {
+        id: 'ex-empty',
+        fileName: 'empty.txt',
+        expected: { documentType: DocumentType.CHILDCARE_INVOICE, fields: { childcareExpense: 0 } },
+        observed: {
+          schemaValid: true,
+          documentType: DocumentType.CHILDCARE_INVOICE,
+          fields: [{ name: 'childcareExpense', value: '   ' }],
+          rejectedFields: [],
+          latencyMs: 5,
+        },
+      },
+    ]);
+
+    assert.equal(emptyVal.schemaValidRate, 0);
+    assert.equal(emptyVal.exactMatchRate, 0);
+    assert.equal(emptyVal.hallucinationRate, 1);
+    assert.equal(emptyVal.passedThreshold, false);
+
+    const protoKey = scoreEvaluationExamples([
+      {
+        id: 'ex-proto',
+        fileName: 'proto.txt',
+        expected: { documentType: DocumentType.DONATION_CERTIFICATE, fields: { donationAmount: 250 } },
+        observed: {
+          schemaValid: true,
+          documentType: DocumentType.DONATION_CERTIFICATE,
+          fields: [
+            { name: 'donationAmount', value: '250.00' },
+            { name: 'constructor', value: '1.00' },
+          ],
+          rejectedFields: [],
+          latencyMs: 5,
+        },
+      },
+    ]);
+
+    assert.equal(protoKey.hallucinationRate, 1);
+    assert.equal(protoKey.passedThreshold, false);
+    assert.equal(protoKey.perExample[0].hallucinated, true);
+  });
 });
 
 describe('AdminService.getEvaluations & initDatabase', () => {
@@ -226,6 +270,30 @@ describe('AdminService.getEvaluations & initDatabase', () => {
 
     const runs = await adminService.getEvaluations();
     assert.deepEqual(runs, []);
+  });
+
+  test('getEvaluations falls back gracefully when created_at is an invalid timestamp', async () => {
+    const prisma = new FakeEvaluationPrisma([], [
+      {
+        id: 'eval-bad-date',
+        model_id: BUILTIN_RULE_PARSER_ID,
+        dataset_name: 'luxembourg-core-text',
+        total_examples: 6,
+        exact_match_rate: 1,
+        schema_valid_rate: 1,
+        hallucination_rate: 0,
+        avg_latency_ms: 12,
+        passed_threshold: true,
+        details_json: { modelDisplayName: 'Built-in Luxembourg Document Parser' },
+        created_at: 'not-a-valid-date',
+      },
+    ]);
+    const adminService = new AdminService(prisma as any);
+
+    const runs = await adminService.getEvaluations();
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].id, 'eval-bad-date');
+    assert.match(runs[0].evaluationDate, /^\d{4}-\d{2}-\d{2}$/);
   });
 
   test('initDatabase checks to_regclass(public.ai_evaluation_runs) before creating table', async () => {
@@ -555,5 +623,58 @@ describe('EvaluationRunnerService', () => {
       if (prevTesseract === undefined) delete process.env.OCR_TESSERACT_PATH;
       else process.env.OCR_TESSERACT_PATH = prevTesseract;
     }
+  });
+
+  test('falls back to deterministic in-memory PNG when fixturePaths point to a non-existent directory', async () => {
+    const prisma = new FakeEvaluationPrisma([
+      makeCustomModelRow({
+        id: 'mdl-vision-fallback',
+        capabilities: JSON.stringify(['VISION']),
+        permitted_data_class: 'SYNTHETIC',
+      }),
+    ]);
+    const adminService = new AdminService(prisma as any);
+
+    let capturedBuffer: Buffer | undefined;
+    const stubInvoker = async (request: AiInferenceRequest): Promise<string | null> => {
+      capturedBuffer = request.images?.[0]?.data;
+      return JSON.stringify({
+        documentType: 'SALARY_CERTIFICATE',
+        confidence: 0.96,
+        snippet: '101. Remuneration brute 76800.00 EUR',
+        fields: [
+          { name: 'grossSalary', value: '76800.00', confidence: 0.96, snippet: '101' },
+          { name: 'socialSecurity', value: '9000.00', confidence: 0.96, snippet: '103' },
+          { name: 'mortgageInterest', value: '3500.00', confidence: 0.95, snippet: '141' },
+        ],
+      });
+    };
+
+    const runner = new EvaluationRunnerService(
+      prisma as any,
+      adminService,
+      unconfiguredOcr,
+      stubInvoker,
+      ['/non-existent-fixtures-dir-only'],
+    );
+
+    const result = await runner.runGoldenEvaluation(
+      { modelId: 'mdl-vision-fallback', datasetName: 'luxembourg-core-vision' },
+      'admin-1',
+    );
+
+    assert.ok(capturedBuffer && Buffer.isBuffer(capturedBuffer), 'expected PNG buffer passed to modelInvoker');
+    assert.deepEqual(
+      [...capturedBuffer.subarray(0, 8)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'fallback image must be a valid PNG header',
+    );
+    assert.ok(
+      capturedBuffer.length < 4096,
+      `expected compact in-memory fallback PNG when fixturePaths do not exist, got ${capturedBuffer.length} bytes`,
+    );
+    assert.equal(result.datasetName, 'luxembourg-core-vision');
+    assert.equal(result.exactMatchRate, 1);
+    assert.equal(result.passedThreshold, true);
   });
 });

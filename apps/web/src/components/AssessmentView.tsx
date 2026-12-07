@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -105,16 +105,21 @@ export function AssessmentView({
   const [isFinal, setIsFinal] = useState(false);
   const [savingFollowUp, setSavingFollowUp] = useState(false);
 
+  const activeWorkspaceIdRef = useRef(workspace.id);
+  const bulletinRequestIdRef = useRef(0);
+
   const showFeedback = (type: 'success' | 'error', message: string) => {
     setFeedback({ type, message });
     setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 5000);
   };
 
-  const loadAssessment = async () => {
+  const loadAssessment = async (targetWorkspaceId = workspace.id) => {
     const [assessmentRes, filingRecordRes] = await Promise.all([
-      apiClient.getAssessment(workspace.id),
-      apiClient.getFilingRecord(workspace.id),
+      apiClient.getAssessment(targetWorkspaceId),
+      apiClient.getFilingRecord(targetWorkspaceId),
     ]);
+
+    if (activeWorkspaceIdRef.current !== targetWorkspaceId) return;
 
     if (!filingRecordRes.error) {
       setFilingRecord(filingRecordRes.data ?? null);
@@ -130,10 +135,13 @@ export function AssessmentView({
   };
 
   useEffect(() => {
+    activeWorkspaceIdRef.current = workspace.id;
+    bulletinRequestIdRef.current += 1;
     setAssessment(null);
     setFilingRecord(null);
     setBulletinExtraction(null);
-    void loadAssessment();
+    setExtractingBulletin(false);
+    void loadAssessment(workspace.id);
   }, [workspace.id]);
 
   const handleBulletinFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -141,38 +149,58 @@ export function AssessmentView({
     e.target.value = '';
     if (!file || extractingBulletin) return;
 
+    const requestWorkspaceId = workspace.id;
+    const requestId = ++bulletinRequestIdRef.current;
+    const isCurrentRequest = () =>
+      activeWorkspaceIdRef.current === requestWorkspaceId &&
+      bulletinRequestIdRef.current === requestId;
+
     setExtractingBulletin(true);
     setBulletinExtraction(null);
 
     const reader = new FileReader();
     reader.onerror = () => {
+      if (!isCurrentRequest()) return;
       setExtractingBulletin(false);
       showFeedback('error', 'Failed to read the selected bulletin file.');
     };
     reader.onload = async () => {
-      const raw = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = raw.indexOf(',');
-      const base64 = commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw;
+      if (!isCurrentRequest()) return;
+      try {
+        const raw = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = raw.indexOf(',');
+        const base64 = commaIdx >= 0 ? raw.slice(commaIdx + 1) : raw;
 
-      const res = await apiClient.extractAssessmentBulletin(workspace.id, {
-        fileName: file.name,
-        mimeType: inferBulletinMimeType(file),
-        fileContentBase64: base64,
-      });
-      setExtractingBulletin(false);
+        const res = await apiClient.extractAssessmentBulletin(requestWorkspaceId, {
+          fileName: file.name,
+          mimeType: inferBulletinMimeType(file),
+          fileContentBase64: base64,
+        });
+        if (!isCurrentRequest()) return;
 
-      if (res.error) {
-        showFeedback('error', res.error);
-      } else if (res.data) {
-        setBulletinExtraction(res.data);
-        if (res.data.bulletinDate !== null) {
-          setBulletinDate(res.data.bulletinDate);
+        if (res.error) {
+          showFeedback('error', res.error);
+        } else if (res.data) {
+          setBulletinExtraction(res.data);
+          if (res.data.bulletinDate !== null) {
+            setBulletinDate(res.data.bulletinDate);
+          }
+          if (res.data.assessedTaxableIncome !== null) {
+            setAssessedIncome(res.data.assessedTaxableIncome);
+          }
+          if (res.data.assessedTaxDue !== null) {
+            setAssessedTax(res.data.assessedTaxDue);
+          }
         }
-        if (res.data.assessedTaxableIncome !== null) {
-          setAssessedIncome(res.data.assessedTaxableIncome);
-        }
-        if (res.data.assessedTaxDue !== null) {
-          setAssessedTax(res.data.assessedTaxDue);
+      } catch (err: unknown) {
+        if (!isCurrentRequest()) return;
+        showFeedback(
+          'error',
+          err instanceof Error ? err.message : 'Failed to extract bulletin fields.',
+        );
+      } finally {
+        if (isCurrentRequest()) {
+          setExtractingBulletin(false);
         }
       }
     };
@@ -532,7 +560,7 @@ export function AssessmentView({
           </div>
           <label
             htmlFor="assessment-bulletin-upload"
-            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 shadow-2xs transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 ${
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-300 bg-white px-3.5 py-2 text-xs font-bold text-zinc-900 shadow-2xs transition hover:bg-zinc-50 focus-within:ring-2 focus-within:ring-zinc-950/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800 dark:focus-within:ring-zinc-400/30 ${
               extractingBulletin ? 'pointer-events-none opacity-60' : ''
             }`}
           >

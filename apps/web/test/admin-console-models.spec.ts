@@ -4,6 +4,7 @@ import { afterEach, describe, it } from 'node:test';
 import React from 'react';
 import type {
   CreateModelDto,
+  DiscoverModelsDto,
   EvaluationRunDto,
   ModelDefinitionDto,
   ModelRouteDto,
@@ -271,11 +272,13 @@ describe('AdminConsoleView — Model Registry & Routing overhaul', () => {
     installDefaultStubs();
 
     let discoverCalls = 0;
+    const discoverPayloads: DiscoverModelsDto[] = [];
     let updatedPayload: UpdateModelDto | undefined;
     let assignedModelId: string | undefined;
 
-    stubApiMethod('discoverAdminModels', async () => {
+    stubApiMethod('discoverAdminModels', async (body) => {
       discoverCalls += 1;
+      discoverPayloads.push(body);
       return {
         status: 200,
         data: {
@@ -311,63 +314,102 @@ describe('AdminConsoleView — Model Registry & Routing overhaul', () => {
     });
 
     const renderer = await renderAndSwitchToModelsTab();
-
-    // 1. Assign to Routes
-    const assignBtn = nodes(renderer.toJSON()).find(
-      (n) => n.type === 'button' && textOf(n).join(' ').includes('Assign to Routes'),
-    );
-    assert.ok(assignBtn, 'expected Assign to Routes button');
-    await TestRenderer.act(async () => {
-      (assignBtn!.props.onClick as () => void)();
-    });
-    assert.equal(assignedModelId, CONFIGURED_LM_STUDIO.id);
-
-    // 2. Edit model modal
-    const editBtn = nodes(renderer.toJSON()).find(
-      (n) => n.type === 'button' && textOf(n).join(' ').trim() === 'Edit',
-    );
-    assert.ok(editBtn, 'expected Edit button on configured model card');
-    await TestRenderer.act(async () => {
-      (editBtn!.props.onClick as () => void)();
-    });
-
-    const modalText = textOf(renderer.toJSON()).join(' ');
-    assert.match(modalText, /Edit AI Model/);
-
-    // 3. Detect Models inside modal
-    const detectBtn = nodes(renderer.toJSON()).find(
-      (n) => n.type === 'button' && textOf(n).join(' ').includes('Detect Models'),
-    );
-    assert.ok(detectBtn, 'expected Detect Models button in modal');
-    await TestRenderer.act(async () => {
-      (detectBtn!.props.onClick as () => void)();
-    });
-    assert.equal(discoverCalls, 1);
-    assert.match(textOf(renderer.toJSON()).join(' '), /qwen\/qwen3-vl-8b/);
-
-    // Click discovered model chip
-    const chipBtn = nodes(renderer.toJSON()).find(
-      (n) => n.type === 'button' && textOf(n).join(' ').includes('qwen/qwen3-vl-8b'),
-    );
-    assert.ok(chipBtn, 'expected clickable model chip');
-    await TestRenderer.act(async () => {
-      (chipBtn!.props.onClick as () => void)();
-    });
-
-    // Submit Edit form with blank apiKey
-    const form = nodes(renderer.toJSON()).find((n) => n.type === 'form');
-    assert.ok(form, 'expected Edit modal form');
-    await TestRenderer.act(async () => {
-      await (form!.props.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({
-        preventDefault: () => {},
+    try {
+      // 1. Assign to Routes
+      const assignBtn = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').includes('Assign to Routes'),
+      );
+      assert.ok(assignBtn, 'expected Assign to Routes button');
+      await TestRenderer.act(async () => {
+        (assignBtn!.props.onClick as () => void)();
       });
-    });
+      assert.equal(assignedModelId, CONFIGURED_LM_STUDIO.id);
 
-    assert.ok(updatedPayload, 'expected updateAdminModel to be called');
-    assert.equal(updatedPayload!.modelIdentifier, 'qwen/qwen3-vl-8b');
-    assert.equal(updatedPayload!.apiKey, undefined, 'blank apiKey in Edit modal must remain undefined');
+      // 2. Edit model modal
+      const editBtn = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').trim() === 'Edit',
+      );
+      assert.ok(editBtn, 'expected Edit button on configured model card');
+      await TestRenderer.act(async () => {
+        (editBtn!.props.onClick as () => void)();
+      });
 
-    TestRenderer.act(() => renderer.unmount());
+      const modalText = textOf(renderer.toJSON()).join(' ');
+      assert.match(modalText, /Edit AI Model/);
+
+      // 3. Detect Models inside modal (blank apiKey sends editingModel.id so server uses stored key)
+      const detectBtn = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').includes('Detect Models'),
+      );
+      assert.ok(detectBtn, 'expected Detect Models button in modal');
+      await TestRenderer.act(async () => {
+        (detectBtn!.props.onClick as () => void)();
+      });
+      assert.equal(discoverCalls, 1);
+      assert.equal((discoverPayloads[0] as { modelId?: string }).modelId, CONFIGURED_LM_STUDIO.id);
+      assert.equal(discoverPayloads[0].apiKey, undefined);
+      assert.match(textOf(renderer.toJSON()).join(' '), /qwen\/qwen3-vl-8b/);
+
+      const chipsContainer = nodes(renderer.toJSON()).find(
+        (n) =>
+          n.type === 'div' &&
+          typeof n.props.className === 'string' &&
+          n.props.className.includes('max-h-36') &&
+          n.props.className.includes('overflow-y-auto') &&
+          textOf(n).join(' ').includes('qwen/qwen3-vl-8b'),
+      );
+      assert.ok(chipsContainer, 'expected discovered model chips container with max-h-36 overflow-y-auto');
+
+      // Entering an override apiKey omits modelId and passes typed key; clearing restores blank behavior
+      const apiKeyInput = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'input' && n.props.id === 'model-api-key',
+      );
+      assert.ok(apiKeyInput, 'expected #model-api-key input');
+      await TestRenderer.act(async () => {
+        (apiKeyInput!.props.onChange as (e: { target: { value: string } }) => void)({
+          target: { value: 'sk-new-override' },
+        });
+      });
+      const refreshedDetectBtn = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').includes('Detect Models'),
+      );
+      await TestRenderer.act(async () => {
+        (refreshedDetectBtn!.props.onClick as () => void)();
+      });
+      assert.equal(discoverCalls, 2);
+      assert.equal((discoverPayloads[1] as { modelId?: string }).modelId, undefined);
+      assert.equal(discoverPayloads[1].apiKey, 'sk-new-override');
+
+      await TestRenderer.act(async () => {
+        (apiKeyInput!.props.onChange as (e: { target: { value: string } }) => void)({
+          target: { value: '' },
+        });
+      });
+
+      // Click discovered model chip
+      const chipBtn = nodes(renderer.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').includes('qwen/qwen3-vl-8b'),
+      );
+      assert.ok(chipBtn, 'expected clickable model chip');
+      await TestRenderer.act(async () => {
+        (chipBtn!.props.onClick as () => void)();
+      });
+
+      // Submit Edit form with blank apiKey
+      const form = nodes(renderer.toJSON()).find((n) => n.type === 'form');
+      assert.ok(form, 'expected Edit modal form');
+      await TestRenderer.act(async () => {
+        await (form!.props.onSubmit as (e: { preventDefault: () => void }) => Promise<void>)({
+          preventDefault: () => {},
+        });
+      });
+
+      assert.ok(updatedPayload, 'expected updateAdminModel to be called');
+      assert.equal(updatedPayload!.modelIdentifier, 'qwen/qwen3-vl-8b');
+      assert.equal(updatedPayload!.apiKey, undefined, 'blank apiKey in Edit modal must remain undefined');
+    } finally {
+      TestRenderer.act(() => renderer.unmount());
+    }
   });
 
   it('shows empty-state panel when no endpoints are configured and sends autoAssignRoutes=true on creation', async () => {
@@ -500,5 +542,86 @@ describe('AdminConsoleView — Golden Benchmarks & Evals', () => {
     assert.match(updatedText, /320 ms/);
 
     TestRenderer.act(() => renderer!.unmount());
+  });
+
+  it('defaults Golden Dataset to luxembourg-core-vision when the default active HTTP model is VISION-only', async () => {
+    const VISION_ONLY_MODEL: ModelDefinitionDto = {
+      id: 'mdl-vision-only-http',
+      displayName: 'Dedicated Vision OCR Endpoint',
+      providerType: 'LOCAL',
+      modelIdentifier: 'vision-ocr-v1',
+      capabilities: ['VISION'],
+      permittedDataClass: 'CUSTOMER_DOCUMENT',
+      hostingRegion: 'EU_LOCAL',
+      status: 'ACTIVE',
+      healthy: true,
+      endpointUrl: 'http://127.0.0.1:1234/v1',
+      isCustom: true,
+      runtimeKind: 'HTTP_ENDPOINT',
+    };
+
+    installDefaultStubs({
+      models: [BUILTIN_RULE_PARSER, BUILTIN_TESSERACT, VISION_ONLY_MODEL],
+    });
+
+    let runPayload: RunEvaluationDto | undefined;
+    stubApiMethod('runAdminEvaluation', async (body) => {
+      runPayload = body;
+      return {
+        status: 201,
+        data: {
+          id: 'eval-vision-only-1',
+          modelId: body.modelId,
+          modelDisplayName: VISION_ONLY_MODEL.displayName,
+          datasetName: body.datasetName ?? 'luxembourg-core-vision',
+          totalExamples: 1,
+          exactMatchRate: 1,
+          schemaValidRate: 1,
+          hallucinationRate: 0,
+          avgLatencyMs: 180,
+          evaluationDate: '2026-12-07',
+          passedThreshold: true,
+        },
+      };
+    });
+
+    installEnvironment();
+    let renderer: ReturnType<typeof TestRenderer.create> | undefined;
+    await TestRenderer.act(async () => {
+      renderer = TestRenderer.create(React.createElement(AdminConsoleView));
+    });
+    try {
+      const evalsTabBtn = nodes(renderer!.toJSON()).find(
+        (n) =>
+          n.type === 'button' &&
+          textOf(n).join(' ').includes('Golden Benchmarks & Evals'),
+      );
+      assert.ok(evalsTabBtn, 'expected Golden Benchmarks & Evals subtab button');
+
+      await TestRenderer.act(async () => {
+        (evalsTabBtn!.props.onClick as () => void)();
+      });
+
+      const datasetSelect = nodes(renderer!.toJSON()).find(
+        (n) => n.type === 'select' && n.props.id === 'eval-dataset-select',
+      );
+      assert.ok(datasetSelect, 'expected #eval-dataset-select');
+      assert.equal(datasetSelect!.props.value, 'luxembourg-core-vision');
+
+      const runBtn = nodes(renderer!.toJSON()).find(
+        (n) => n.type === 'button' && textOf(n).join(' ').includes('Run Benchmark'),
+      );
+      assert.ok(runBtn, 'expected Run Benchmark button');
+
+      await TestRenderer.act(async () => {
+        await (runBtn!.props.onClick as () => Promise<void>)();
+      });
+
+      assert.ok(runPayload, 'expected runAdminEvaluation to be called');
+      assert.equal(runPayload!.modelId, VISION_ONLY_MODEL.id);
+      assert.equal(runPayload!.datasetName, 'luxembourg-core-vision');
+    } finally {
+      TestRenderer.act(() => renderer?.unmount());
+    }
   });
 });

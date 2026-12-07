@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -233,9 +233,29 @@ export function AdminConsoleView() {
   const [isSubmittingRoute, setIsSubmittingRoute] = useState(false);
 
   const [selectedEvalModelId, setSelectedEvalModelId] = useState<string>('');
+  const selectedEvalModelIdRef = useRef(selectedEvalModelId);
+  selectedEvalModelIdRef.current = selectedEvalModelId;
   const [selectedEvalDataset, setSelectedEvalDataset] =
     useState<EvaluationDatasetName>('luxembourg-core-text');
   const [isRunningEvaluation, setIsRunningEvaluation] = useState(false);
+
+  const alignDatasetForModel = (
+    model: ModelDefinitionDto | undefined,
+    currentDataset: EvaluationDatasetName,
+  ): EvaluationDatasetName => {
+    if (!model) return currentDataset;
+    if (currentDataset === 'luxembourg-core-vision' && !model.capabilities.includes('VISION')) {
+      return 'luxembourg-core-text';
+    }
+    if (
+      currentDataset === 'luxembourg-core-text' &&
+      !model.capabilities.includes('TEXT') &&
+      model.capabilities.includes('VISION')
+    ) {
+      return 'luxembourg-core-vision';
+    }
+    return currentDataset;
+  };
 
   const showToast = (type: 'success' | 'error' | 'info', message: string) => {
     setNotification({ type, message });
@@ -283,9 +303,12 @@ export function AdminConsoleView() {
           activeModels.find((m) => Boolean(m.endpointUrl)) ??
           activeModels.find((m) => m.id === 'builtin-rule-parser') ??
           activeModels[0];
-        setSelectedEvalModelId((prev) =>
-          prev && activeModels.some((m) => m.id === prev) ? prev : (preferred?.id ?? ''),
-        );
+        const currentSelected = selectedEvalModelIdRef.current
+          ? activeModels.find((m) => m.id === selectedEvalModelIdRef.current)
+          : undefined;
+        const resolvedModel = currentSelected ?? preferred;
+        setSelectedEvalModelId(resolvedModel?.id ?? '');
+        setSelectedEvalDataset((curr) => alignDatasetForModel(resolvedModel, curr));
       }
       if (routesRes.data) setRoutes(routesRes.data);
       if (evalsRes.data) setEvaluations(evalsRes.data);
@@ -387,9 +410,11 @@ export function AdminConsoleView() {
     setIsDiscoveringModels(true);
     setDiscoverMessage(null);
     try {
+      const trimmedKey = registerForm.apiKey.trim();
       const res = await apiClient.discoverAdminModels({
+        modelId: editingModel && !trimmedKey ? editingModel.id : undefined,
         endpointUrl,
-        apiKey: registerForm.apiKey.trim() || undefined,
+        apiKey: trimmedKey || undefined,
       });
       if (res.data) {
         setDiscoveredModels(res.data.models);
@@ -659,16 +684,7 @@ export function AdminConsoleView() {
   const handleSelectEvalModel = (nextModelId: string) => {
     setSelectedEvalModelId(nextModelId);
     const model = models.find((m) => m.id === nextModelId);
-    if (!model) return;
-    if (selectedEvalDataset === 'luxembourg-core-vision' && !model.capabilities.includes('VISION')) {
-      setSelectedEvalDataset('luxembourg-core-text');
-    } else if (
-      selectedEvalDataset === 'luxembourg-core-text' &&
-      !model.capabilities.includes('TEXT') &&
-      model.capabilities.includes('VISION')
-    ) {
-      setSelectedEvalDataset('luxembourg-core-vision');
-    }
+    setSelectedEvalDataset((curr) => alignDatasetForModel(model, curr));
   };
 
   const handleRunEvaluation = async () => {
@@ -1773,7 +1789,7 @@ export function AdminConsoleView() {
                     </p>
                   )}
                   {discoveredModels.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
+                    <div className="mt-2 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
                       {discoveredModels.map((entry) => {
                         const isSelected = registerForm.modelIdentifier === entry.id;
                         return (

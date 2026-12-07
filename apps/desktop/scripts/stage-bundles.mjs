@@ -133,9 +133,15 @@ function stageStandaloneApi(stagedApiDir) {
   copyCompiledWorkspacePackage('@luxtax/validation', path.join(repoRoot, 'packages', 'validation'), stagedNodeMods);
   copyGeneratedPrismaClient(stagedApiDir);
 
-  // Copy compiled NestJS dist (including migrate-cli.js & seed-cli.js) + Prisma migrations
+  // Copy compiled NestJS dist (including migrate-cli.js & seed-cli.js) + Prisma migrations + golden vision fixture
   copyDir(path.join(repoRoot, 'apps', 'api', 'dist'), path.join(stagedApiDir, 'dist'));
   fs.rmSync(path.join(stagedApiDir, 'dist', 'test'), { recursive: true, force: true });
+  const visionFixtureSrc = path.join(repoRoot, 'apps', 'api', 'test', 'fixtures', 'receipt-remuneration-2025.png');
+  if (!fs.existsSync(visionFixtureSrc)) {
+    throw new Error(`Expected golden vision benchmark fixture at: ${visionFixtureSrc}`);
+  }
+  fs.mkdirSync(path.join(stagedApiDir, 'fixtures'), { recursive: true });
+  fs.copyFileSync(visionFixtureSrc, path.join(stagedApiDir, 'fixtures', 'receipt-remuneration-2025.png'));
   copyDir(path.join(repoRoot, 'apps', 'api', 'prisma', 'migrations'), path.join(stagedApiDir, 'prisma', 'migrations'));
   fs.copyFileSync(
     path.join(repoRoot, 'apps', 'api', 'prisma', 'schema.prisma'),
@@ -293,6 +299,7 @@ async function main() {
   assertExists(path.join(stagedApiDir, 'node_modules', '.prisma', 'client', 'default.js'), 'Generated Prisma client');
   assertExists(path.join(stagedApiDir, 'node_modules', 'argon2', 'prebuilds', 'win32-x64', 'argon2.glibc.node'), 'Argon2 win32-x64 prebuild');
   assertExists(path.join(stagedApiDir, 'prisma', 'migrations', '20261108000000_init', 'migration.sql'), 'Prisma migrations');
+  assertExists(path.join(stagedApiDir, 'fixtures', 'receipt-remuneration-2025.png'), 'Golden vision benchmark fixture');
   assertExists(path.join(stagedWebDir, 'apps', 'web', 'server.js'), 'Next.js standalone server.js');
   assertExists(path.join(stagedDir, 'desktop-node-modules', 'zod', 'package.json'), 'Desktop zod');
   assertExists(path.join(stagedDir, 'postgres', 'bin', 'initdb.exe'), 'Portable PostgreSQL initdb.exe');

@@ -58,6 +58,7 @@ export interface CreateModelDto {
 }
 
 export interface DiscoverModelsDto {
+  readonly modelId?: string;
   readonly endpointUrl: string;
   readonly apiKey?: string;
 }

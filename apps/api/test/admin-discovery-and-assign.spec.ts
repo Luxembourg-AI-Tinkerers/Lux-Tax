@@ -483,4 +483,137 @@ describe('AdminService live model discovery, editing, and auto-route assignment'
     assert.strictEqual(prisma.models[0].api_key, encrypted);
     assert.strictEqual(decryptModelApiKey(prisma.models[0].api_key, TEST_ENCRYPTION_KEY), 'sk-original-secret-1234');
   });
+
+  test('M2: discoverEndpointModels with modelId decrypts stored key and sends Authorization Bearer or Anthropic x-api-key when origins match', async () => {
+    process.env[MODEL_KEY_ENCRYPTION_ENV] = TEST_ENCRYPTION_KEY;
+    const openaiRow = {
+      id: 'mdl-openai-keyed',
+      display_name: 'OpenAI GPT-4o',
+      provider_type: 'CUSTOM_PUBLIC',
+      model_identifier: 'gpt-4o',
+      endpoint_url: 'https://api.openai.com/v1',
+      api_key: encryptModelApiKey('sk-openai-decrypted', TEST_ENCRYPTION_KEY),
+      capabilities: JSON.stringify(['TEXT', 'VISION']),
+      permitted_data_class: 'CUSTOMER_DOCUMENT',
+      hosting_region: 'GLOBAL_PUBLIC',
+      status: 'ACTIVE',
+      healthy: true,
+    };
+    const anthropicRow = {
+      id: 'mdl-anthropic-keyed',
+      display_name: 'Claude Sonnet 4',
+      provider_type: 'CUSTOM_PUBLIC',
+      model_identifier: 'claude-sonnet-4-20250514',
+      endpoint_url: 'https://api.anthropic.com/v1',
+      api_key: encryptModelApiKey('sk-ant-decrypted', TEST_ENCRYPTION_KEY),
+      capabilities: JSON.stringify(['TEXT', 'VISION']),
+      permitted_data_class: 'CUSTOMER_DOCUMENT',
+      hosting_region: 'US_EAST_1',
+      status: 'ACTIVE',
+      healthy: true,
+    };
+    const prisma = new FakePrisma(makeDefaultRouteRows(), [openaiRow, anthropicRow]);
+    const service = new AdminService(prisma as any);
+
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers(),
+        json: async () => ({ data: [{ id: 'gpt-4o' }] }),
+      } as any;
+    }) as any;
+
+    const openaiResult = await service.discoverEndpointModels({
+      modelId: 'mdl-openai-keyed',
+      endpointUrl: 'https://api.openai.com/v1/chat/completions',
+    } as any);
+    assert.strictEqual(openaiResult.success, true);
+    assert.strictEqual(seen[0].url, 'https://api.openai.com/v1/models');
+    assert.strictEqual(seen[0].headers['Authorization'], 'Bearer sk-openai-decrypted');
+
+    const anthropicResult = await service.discoverEndpointModels({
+      modelId: 'mdl-anthropic-keyed',
+      endpointUrl: 'https://api.anthropic.com/v1',
+    } as any);
+    assert.strictEqual(anthropicResult.success, true);
+    assert.strictEqual(seen[1].url, 'https://api.anthropic.com/v1/models');
+    assert.strictEqual(seen[1].headers['x-api-key'], 'sk-ant-decrypted');
+    assert.strictEqual(seen[1].headers['anthropic-version'], '2023-06-01');
+  });
+
+  test('M1/M2: discoverEndpointModels refuses cross-origin endpointUrl override for keyed stored model before fetch', async () => {
+    process.env[MODEL_KEY_ENCRYPTION_ENV] = TEST_ENCRYPTION_KEY;
+    const mistralRow = {
+      id: 'mdl-mistral-keyed',
+      display_name: 'Mistral Large',
+      provider_type: 'CUSTOM_PUBLIC',
+      model_identifier: 'mistral-large-latest',
+      endpoint_url: 'https://api.mistral.ai/v1',
+      api_key: encryptModelApiKey('sk-mistral-secret', TEST_ENCRYPTION_KEY),
+      capabilities: JSON.stringify(['TEXT']),
+      permitted_data_class: 'CUSTOMER_DOCUMENT',
+      hosting_region: 'EU_WEST_1',
+      status: 'ACTIVE',
+      healthy: true,
+    };
+    const prisma = new FakePrisma(makeDefaultRouteRows(), [mistralRow]);
+    const service = new AdminService(prisma as any);
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error('fetch must not run on cross-origin credential override');
+    }) as any;
+
+    const result = await service.discoverEndpointModels({
+      modelId: 'mdl-mistral-keyed',
+      endpointUrl: 'https://api.openai.com/v1',
+    } as any);
+
+    assert.strictEqual(result.success, false);
+    assert.strictEqual(result.latencyMs, 0);
+    assert.deepStrictEqual(result.models, []);
+    assert.match(result.message, /different origin/i);
+    assert.strictEqual(fetchCalls, 0);
+  });
+
+  test('M2: discoverEndpointModels fails cleanly without calling fetch when stored API key cannot be decrypted', async () => {
+    const foreignCiphertext = encryptModelApiKey('sk-foreign-key', '9d'.repeat(32));
+    const openaiRow = {
+      id: 'mdl-openai-bad-key',
+      display_name: 'OpenAI Bad Key',
+      provider_type: 'CUSTOM_PUBLIC',
+      model_identifier: 'gpt-4o',
+      endpoint_url: 'https://api.openai.com/v1',
+      api_key: foreignCiphertext,
+      capabilities: JSON.stringify(['TEXT', 'VISION']),
+      permitted_data_class: 'CUSTOMER_DOCUMENT',
+      hosting_region: 'GLOBAL_PUBLIC',
+      status: 'ACTIVE',
+      healthy: true,
+    };
+    const prisma = new FakePrisma(makeDefaultRouteRows(), [openaiRow]);
+    const service = new AdminService(prisma as any);
+
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error('fetch must not run when stored credential cannot be decrypted');
+    }) as any;
+
+    const result = await service.discoverEndpointModels({
+      modelId: 'mdl-openai-bad-key',
+    } as any);
+
+    assert.strictEqual(result.success, false);
+    assert.strictEqual(result.latencyMs, 0);
+    assert.deepStrictEqual(result.models, []);
+    assert.match(result.message, /cannot be decrypted/i);
+    assert.match(result.message, /MODEL_KEY_ENCRYPTION_KEY/);
+    assert.strictEqual(fetchCalls, 0);
+  });
 });

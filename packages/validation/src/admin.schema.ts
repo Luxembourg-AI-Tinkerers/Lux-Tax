@@ -41,6 +41,7 @@ export const testModelConnectionSchema = z.object({
 export type TestModelConnectionInput = z.infer<typeof testModelConnectionSchema>;
 
 export const discoverModelsSchema = z.object({
+  modelId: z.string().min(1).max(64).optional(),
   endpointUrl: z.string().url(),
   apiKey: z.string().optional(),
 });

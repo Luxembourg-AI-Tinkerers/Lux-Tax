@@ -735,52 +735,21 @@ export class AdminService implements OnModuleInit {
   }
 
   async testModelConnection(dto: TestModelConnectionDto): Promise<TestModelConnectionResultDto> {
-    let endpointUrl = dto.endpointUrl?.trim();
-    let apiKey = dto.apiKey?.trim();
-    let modelIdentifier = dto.modelIdentifier?.trim();
-    let storedModel: any | undefined;
+    const resolved = await this.resolveStoredProbeAuth({
+      modelId: dto.modelId,
+      endpointUrl: dto.endpointUrl,
+      apiKey: dto.apiKey,
+      mode: 'probe',
+    });
+    const storedModel = resolved.storedModel;
+    const modelIdentifier = dto.modelIdentifier?.trim() || storedModel?.model_identifier;
 
-    if (dto.modelId) {
-      const rows = await this.prisma.$queryRawUnsafe<any[]>(
-        'SELECT * FROM custom_ai_models WHERE id = $1;',
-        dto.modelId
-      );
-      if (rows && rows.length > 0) {
-        storedModel = rows[0];
-        if (endpointUrl && storedModel.endpoint_url) {
-          let requestedOrigin: string | null = null;
-          let storedOrigin: string | null = null;
-          try {
-            requestedOrigin = new URL(endpointUrl).origin.toLowerCase();
-            storedOrigin = new URL(storedModel.endpoint_url).origin.toLowerCase();
-          } catch {
-            // Fall through to URL policy validation below.
-          }
-          if (requestedOrigin && storedOrigin && requestedOrigin !== storedOrigin && !apiKey && storedModel.api_key) {
-            return this.probeFailure(
-              400,
-              'Cannot override endpoint URL to a different origin when probing a stored model credential.',
-              modelIdentifier || storedModel.model_identifier,
-            );
-          }
-        }
-        endpointUrl = endpointUrl || storedModel.endpoint_url;
-        modelIdentifier = modelIdentifier || storedModel.model_identifier;
-        // The stored key is a v1: envelope; decrypt it only here, where it is
-        // about to be sent, and never fall back to "no credential".
-        if (!apiKey && storedModel.api_key) {
-          const decrypted = decryptModelApiKey(storedModel.api_key);
-          if (decrypted === null) {
-            return this.probeFailure(
-              400,
-              `The stored API key for model ${storedModel.id} cannot be decrypted: ${MODEL_KEY_ENCRYPTION_ENV} is missing or does not match. Re-save the key, then probe again.`,
-              modelIdentifier,
-            );
-          }
-          apiKey = decrypted;
-        }
-      }
+    if (!resolved.ok) {
+      return this.probeFailure(400, resolved.message, modelIdentifier);
     }
+
+    const endpointUrl = resolved.endpointUrl;
+    const apiKey = resolved.apiKey;
 
     if (!endpointUrl) {
       return {
@@ -948,8 +917,104 @@ export class AdminService implements OnModuleInit {
     }
   }
 
+  private async resolveStoredProbeAuth(params: {
+    readonly modelId?: string;
+    readonly endpointUrl?: string;
+    readonly apiKey?: string;
+    readonly mode: 'probe' | 'discover';
+  }): Promise<
+    | {
+        readonly ok: true;
+        readonly endpointUrl?: string;
+        readonly apiKey?: string;
+        readonly storedModel?: any;
+      }
+    | { readonly ok: false; readonly message: string; readonly storedModel?: any }
+  > {
+    let endpointUrl = params.endpointUrl?.trim();
+    let apiKey = params.apiKey?.trim();
+    let storedModel: any | undefined;
+
+    if (params.modelId) {
+      const rows = await this.prisma.$queryRawUnsafe<any[]>(
+        'SELECT * FROM custom_ai_models WHERE id = $1;',
+        params.modelId,
+      );
+      if (rows && rows.length > 0) {
+        storedModel = rows[0];
+        if (endpointUrl && storedModel.endpoint_url) {
+          let requestedOrigin: string | null = null;
+          let storedOrigin: string | null = null;
+          try {
+            requestedOrigin = new URL(endpointUrl).origin.toLowerCase();
+            storedOrigin = new URL(storedModel.endpoint_url).origin.toLowerCase();
+          } catch {
+            // Fall through to URL policy validation below.
+          }
+          if (
+            requestedOrigin &&
+            storedOrigin &&
+            requestedOrigin !== storedOrigin &&
+            !apiKey &&
+            storedModel.api_key
+          ) {
+            return {
+              ok: false,
+              storedModel,
+              message:
+                params.mode === 'discover'
+                  ? 'Cannot override endpoint URL to a different origin when discovering models with a stored credential.'
+                  : 'Cannot override endpoint URL to a different origin when probing a stored model credential.',
+            };
+          }
+        }
+        endpointUrl = endpointUrl || storedModel.endpoint_url;
+        // The stored key is a v1: envelope; decrypt it only here, where it is
+        // about to be sent, and never fall back to "no credential".
+        if (!apiKey && storedModel.api_key) {
+          const decrypted = decryptModelApiKey(storedModel.api_key);
+          if (decrypted === null) {
+            const action = params.mode === 'discover' ? 'discover models' : 'probe';
+            return {
+              ok: false,
+              storedModel,
+              message: `The stored API key for model ${storedModel.id} cannot be decrypted: ${MODEL_KEY_ENCRYPTION_ENV} is missing or does not match. Re-save the key, then ${action} again.`,
+            };
+          }
+          apiKey = decrypted;
+        }
+      }
+    }
+
+    return { ok: true, endpointUrl, apiKey, storedModel };
+  }
+
   async discoverEndpointModels(dto: DiscoverModelsDto): Promise<DiscoverModelsResultDto> {
-    const endpointUrl = dto.endpointUrl?.trim() ?? '';
+    const resolved = await this.resolveStoredProbeAuth({
+      modelId: dto.modelId,
+      endpointUrl: dto.endpointUrl,
+      apiKey: dto.apiKey,
+      mode: 'discover',
+    });
+    if (!resolved.ok) {
+      return {
+        success: false,
+        latencyMs: 0,
+        models: [],
+        message: resolved.message,
+      };
+    }
+
+    const endpointUrl = resolved.endpointUrl ?? '';
+    if (!endpointUrl) {
+      return {
+        success: false,
+        latencyMs: 0,
+        models: [],
+        message: 'No endpoint URL configured for this model.',
+      };
+    }
+
     const probeTarget = await resolveAllowedProbeTargets(endpointUrl);
     if (!probeTarget.allowed) {
       return {
@@ -961,8 +1026,7 @@ export class AdminService implements OnModuleInit {
     }
 
     const startTime = Date.now();
-    const apiKey = dto.apiKey?.trim();
-    const headers = buildProbeHeaders(apiKey, probeTarget.isAnthropic);
+    const headers = buildProbeHeaders(resolved.apiKey, probeTarget.isAnthropic);
 
     try {
       const controller = new AbortController();
@@ -1329,10 +1393,11 @@ export class AdminService implements OnModuleInit {
       }
 
       return rows.map((row) => {
-        const createdAt =
+        const parsedDate =
           row.created_at instanceof Date
             ? row.created_at
             : new Date(row.created_at ?? Date.now());
+        const createdAt = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
 
         let details: Record<string, unknown> | undefined;
         if (row.details_json) {
