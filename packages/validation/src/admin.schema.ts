@@ -58,3 +58,10 @@ export const updateModelRouteSchema = z.object({
 });
 
 export type UpdateModelRouteInput = z.infer<typeof updateModelRouteSchema>;
+
+export const runEvaluationSchema = z.object({
+  modelId: z.string().min(1).max(64),
+  datasetName: z.enum(['luxembourg-core-text', 'luxembourg-core-vision']).optional().default('luxembourg-core-text'),
+});
+
+export type RunEvaluationInput = z.infer<typeof runEvaluationSchema>;

@@ -729,6 +729,24 @@ model CustomAiRoute {
   @@map("custom_ai_routes")
 }
 
+model AiEvaluationRun {
+  id                String   @id @db.VarChar(64)
+  modelId           String   @map("model_id") @db.VarChar(64)
+  datasetName       String   @map("dataset_name") @db.VarChar(128)
+  totalExamples     Int      @map("total_examples")
+  exactMatchRate    Float    @map("exact_match_rate")
+  schemaValidRate   Float    @map("schema_valid_rate")
+  hallucinationRate Float    @map("hallucination_rate")
+  avgLatencyMs      Int      @map("avg_latency_ms")
+  passedThreshold   Boolean  @map("passed_threshold")
+  detailsJson       Json?    @map("details_json")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@index([modelId])
+  @@map("ai_evaluation_runs")
+}
+
 model Notification {
   id          String               @id @default(uuid()) @db.Uuid
   householdId String               @db.Uuid

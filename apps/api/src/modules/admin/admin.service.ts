@@ -202,11 +202,14 @@ export class AdminService implements OnModuleInit {
       // Skip DDL when migrations have already created the governance tables so
       // least-privilege runtime database roles (e.g. desktop `luxtax_app`) never
       // require CREATE permission on schema `public`.
-      const tableCheck = await this.prisma.$queryRawUnsafe<Array<{ models: string | null; routes: string | null }>>(
-        `SELECT to_regclass('public.custom_ai_models') AS models, to_regclass('public.custom_ai_routes') AS routes;`,
+      const tableCheck = await this.prisma.$queryRawUnsafe<
+        Array<{ models: string | null; routes: string | null; evaluations: string | null }>
+      >(
+        `SELECT to_regclass('public.custom_ai_models')::text AS models, to_regclass('public.custom_ai_routes')::text AS routes, to_regclass('public.ai_evaluation_runs')::text AS evaluations;`,
       );
       const hasModelsTable = Boolean(tableCheck?.[0]?.models);
       const hasRoutesTable = Boolean(tableCheck?.[0]?.routes);
+      const hasEvaluationsTable = Boolean(tableCheck?.[0]?.evaluations);
 
       if (!hasModelsTable) {
         await this.prisma.$executeRawUnsafe(`
@@ -247,6 +250,30 @@ export class AdminService implements OnModuleInit {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
       `);
+      }
+
+      if (!hasEvaluationsTable) {
+        await this.prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS ai_evaluation_runs (
+          id VARCHAR(64) PRIMARY KEY,
+          model_id VARCHAR(64) NOT NULL,
+          dataset_name VARCHAR(128) NOT NULL,
+          total_examples INTEGER NOT NULL,
+          exact_match_rate DOUBLE PRECISION NOT NULL,
+          schema_valid_rate DOUBLE PRECISION NOT NULL,
+          hallucination_rate DOUBLE PRECISION NOT NULL,
+          avg_latency_ms INTEGER NOT NULL,
+          passed_threshold BOOLEAN NOT NULL,
+          details_json JSONB,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+        await this.prisma.$executeRawUnsafe(
+          `CREATE INDEX IF NOT EXISTS ai_evaluation_runs_created_at_idx ON ai_evaluation_runs (created_at);`,
+        );
+        await this.prisma.$executeRawUnsafe(
+          `CREATE INDEX IF NOT EXISTS ai_evaluation_runs_model_id_idx ON ai_evaluation_runs (model_id);`,
+        );
       }
 
       // Seed default routes if empty
@@ -1256,45 +1283,54 @@ export class AdminService implements OnModuleInit {
     };
   }
 
-  getEvaluations(): readonly EvaluationRunDto[] {
-    return [
-      {
-        id: 'eval-lux-golden-2025-1',
-        modelId: 'mdl-docling-v2',
-        datasetName: 'luxembourg-salary-golden-50',
-        totalExamples: 50,
-        exactMatchRate: 0.98,
-        schemaValidRate: 1.0,
-        hallucinationRate: 0.0,
-        avgLatencyMs: 1420,
-        evaluationDate: '2026-09-20',
-        passedThreshold: true,
-      },
-      {
-        id: 'eval-lux-golden-2025-2',
-        modelId: 'mdl-paddle-v3',
-        datasetName: 'luxembourg-scans-golden-30',
-        totalExamples: 30,
-        exactMatchRate: 0.94,
-        schemaValidRate: 1.0,
-        hallucinationRate: 0.0,
-        avgLatencyMs: 2310,
-        evaluationDate: '2026-09-21',
-        passedThreshold: true,
-      },
-      {
-        id: 'eval-lux-golden-2025-3',
-        modelId: 'mdl-qwen35-4b',
-        datasetName: 'luxembourg-reasoning-golden-40',
-        totalExamples: 40,
-        exactMatchRate: 0.96,
-        schemaValidRate: 0.99,
-        hallucinationRate: 0.01,
-        avgLatencyMs: 890,
-        evaluationDate: '2026-09-22',
-        passedThreshold: true,
-      },
-    ];
+  async getEvaluations(): Promise<readonly EvaluationRunDto[]> {
+    try {
+      const rows = await this.prisma.$queryRawUnsafe<any[]>(
+        'SELECT * FROM ai_evaluation_runs ORDER BY created_at DESC LIMIT 50;',
+      );
+      if (!Array.isArray(rows) || rows.length === 0) {
+        return [];
+      }
+
+      return rows.map((row) => {
+        const createdAt =
+          row.created_at instanceof Date
+            ? row.created_at
+            : new Date(row.created_at ?? Date.now());
+
+        let details: Record<string, unknown> | undefined;
+        if (row.details_json) {
+          if (typeof row.details_json === 'string') {
+            try {
+              details = JSON.parse(row.details_json) as Record<string, unknown>;
+            } catch {
+              details = undefined;
+            }
+          } else if (typeof row.details_json === 'object') {
+            details = row.details_json as Record<string, unknown>;
+          }
+        }
+        const modelDisplayName =
+          typeof details?.modelDisplayName === 'string' ? details.modelDisplayName : undefined;
+
+        return {
+          id: String(row.id),
+          modelId: String(row.model_id),
+          ...(modelDisplayName ? { modelDisplayName } : {}),
+          datasetName: String(row.dataset_name),
+          totalExamples: Number(row.total_examples),
+          exactMatchRate: Number(row.exact_match_rate),
+          schemaValidRate: Number(row.schema_valid_rate),
+          hallucinationRate: Number(row.hallucination_rate),
+          avgLatencyMs: Number(row.avg_latency_ms),
+          evaluationDate: createdAt.toISOString().slice(0, 10),
+          passedThreshold: Boolean(row.passed_threshold),
+        };
+      });
+    } catch (err) {
+      console.warn('Error reading ai_evaluation_runs, returning empty evaluation list:', err);
+      return [];
+    }
   }
 
   async getAdminAudit(limit = 50, offset = 0): Promise<readonly AuditEventDto[]> {

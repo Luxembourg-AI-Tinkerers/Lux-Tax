@@ -35,6 +35,7 @@ import {
   ModelDefinitionDto,
   ModelRouteDto,
   EvaluationRunDto,
+  RunEvaluationDto,
   AdminOverviewDto,
   TaxDeadlineDto,
   CreateModelDto,
@@ -713,6 +714,13 @@ export class LuxTaxApiClient {
   async getAdminEvaluations() {
     return this.request<readonly EvaluationRunDto[]>('/api/admin/evaluations', {
       method: 'GET',
+    });
+  }
+
+  async runAdminEvaluation(body: RunEvaluationDto) {
+    return this.request<EvaluationRunDto>('/api/admin/evaluations/run', {
+      method: 'POST',
+      body: JSON.stringify(body),
     });
   }
 

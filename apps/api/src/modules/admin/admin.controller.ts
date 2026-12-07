@@ -11,6 +11,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
+import { EvaluationRunnerService } from './evaluation-runner.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PlatformAdminGuard } from '../../common/guards/platform-admin.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -31,6 +32,7 @@ import {
   DiscoverModelsResultDto,
   AssignModelRoutesResultDto,
   UpdateModelRouteDto,
+  RunEvaluationDto,
 } from '@luxtax/contracts';
 import {
   createModelSchema,
@@ -38,6 +40,7 @@ import {
   testModelConnectionSchema,
   discoverModelsSchema,
   updateModelRouteSchema,
+  runEvaluationSchema,
 } from '@luxtax/validation';
 
 // Interim gate: every route below requires an account named in the operator-managed
@@ -45,7 +48,10 @@ import {
 @Controller('api/admin')
 @UseGuards(JwtAuthGuard, PlatformAdminGuard)
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly evaluationRunnerService: EvaluationRunnerService,
+  ) {}
 
   @Get('overview')
   async getOverview(): Promise<AdminOverviewDto> {
@@ -176,8 +182,24 @@ export class AdminController {
   }
 
   @Get('evaluations')
-  getEvaluations(): readonly EvaluationRunDto[] {
+  async getEvaluations(): Promise<readonly EvaluationRunDto[]> {
     return this.adminService.getEvaluations();
+  }
+
+  @Post('evaluations/run')
+  async runEvaluation(
+    @Body() body: RunEvaluationDto,
+    @CurrentUser() user: any,
+  ): Promise<EvaluationRunDto> {
+    const parse = runEvaluationSchema.safeParse(body);
+    if (!parse.success) {
+      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid evaluation run payload');
+    }
+    return this.evaluationRunnerService.runGoldenEvaluation(
+      parse.data,
+      user?.id || 'admin-system',
+      user?.email || 'admin@luxembourg-tax.local',
+    );
   }
 
   @Get('audit')

@@ -48,4 +48,22 @@ describe('Prisma schema is deployable', () => {
     assert.match(schema, /@@unique\(\[notificationId, channel\]\)/);
     assert.match(schema, /enum NotificationDeliveryStatus \{/);
   });
+
+  test('the ai_evaluation_runs migration and AiEvaluationRun model are present', () => {
+    const names = readdirSync(migrationsDir);
+    assert.ok(names.includes('20261207100000_ai_evaluation_runs'));
+
+    const migrationSql = readFileSync(
+      join(migrationsDir, '20261207100000_ai_evaluation_runs', 'migration.sql'),
+      'utf8',
+    );
+    assert.match(migrationSql, /CREATE TABLE\s+"public"\."ai_evaluation_runs"/);
+    assert.match(migrationSql, /"exact_match_rate"\s+DOUBLE PRECISION NOT NULL/);
+    assert.match(migrationSql, /"passed_threshold"\s+BOOLEAN NOT NULL/);
+    assert.match(migrationSql, /"details_json"\s+JSONB/);
+
+    const schema = readFileSync(schemaPath, 'utf8');
+    assert.match(schema, /model AiEvaluationRun \{/);
+    assert.match(schema, /@@map\("ai_evaluation_runs"\)/);
+  });
 });

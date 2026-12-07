@@ -133,9 +133,17 @@ export interface ModelRouteDto {
   readonly activeRolloutPercentage: number;
 }
 
+export type EvaluationDatasetName = 'luxembourg-core-text' | 'luxembourg-core-vision';
+
+export interface RunEvaluationDto {
+  readonly modelId: string;
+  readonly datasetName?: EvaluationDatasetName;
+}
+
 export interface EvaluationRunDto {
   readonly id: string;
   readonly modelId: string;
+  readonly modelDisplayName?: string;
   readonly datasetName: string;
   readonly totalExamples: number;
   readonly exactMatchRate: number;

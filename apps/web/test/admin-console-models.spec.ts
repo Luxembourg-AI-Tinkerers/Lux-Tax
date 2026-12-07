@@ -4,8 +4,10 @@ import { afterEach, describe, it } from 'node:test';
 import React from 'react';
 import type {
   CreateModelDto,
+  EvaluationRunDto,
   ModelDefinitionDto,
   ModelRouteDto,
+  RunEvaluationDto,
   UpdateModelDto,
 } from '@luxtax/contracts';
 import { AdminConsoleView } from '../src/components/AdminConsoleView';
@@ -420,5 +422,83 @@ describe('AdminConsoleView — Model Registry & Routing overhaul', () => {
     assert.equal(createdPayload!.autoAssignRoutes, true);
 
     TestRenderer.act(() => renderer.unmount());
+  });
+});
+
+describe('AdminConsoleView — Golden Benchmarks & Evals', () => {
+  it('renders honest empty state when evaluations is [] and clicking Run Benchmark triggers apiClient.runAdminEvaluation', async () => {
+    installDefaultStubs();
+
+    let evaluationsData: EvaluationRunDto[] = [];
+    stubApiMethod('getAdminEvaluations', async () => ({
+      status: 200,
+      data: evaluationsData,
+    }));
+
+    let runPayload: RunEvaluationDto | undefined;
+    stubApiMethod('runAdminEvaluation', async (body) => {
+      runPayload = body;
+      const created: EvaluationRunDto = {
+        id: 'eval-run-1',
+        modelId: body.modelId,
+        modelDisplayName: CONFIGURED_LM_STUDIO.displayName,
+        datasetName: body.datasetName ?? 'luxembourg-core-text',
+        totalExamples: 6,
+        exactMatchRate: 0.8333,
+        schemaValidRate: 1,
+        hallucinationRate: 0.1667,
+        avgLatencyMs: 320,
+        evaluationDate: '2026-12-07',
+        passedThreshold: false,
+      };
+      evaluationsData = [created];
+      return { status: 201, data: created };
+    });
+
+    installEnvironment();
+    let renderer: ReturnType<typeof TestRenderer.create> | undefined;
+    await TestRenderer.act(async () => {
+      renderer = TestRenderer.create(React.createElement(AdminConsoleView));
+    });
+
+    const evalsTabBtn = nodes(renderer!.toJSON()).find(
+      (n) =>
+        n.type === 'button' &&
+        textOf(n).join(' ').includes('Golden Benchmarks & Evals'),
+    );
+    assert.ok(evalsTabBtn, 'expected Golden Benchmarks & Evals subtab button');
+
+    await TestRenderer.act(async () => {
+      (evalsTabBtn!.props.onClick as () => void)();
+    });
+
+    const emptyText = textOf(renderer!.toJSON()).join(' ');
+    assert.match(
+      emptyText,
+      /No benchmark runs recorded yet\. Select a built-in engine or configured AI model above and click Run Benchmark to measure exact match, schema validity, hallucination rate, and latency on Luxembourg golden fixtures\./,
+    );
+
+    const runBtn = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join(' ').includes('Run Benchmark'),
+    );
+    assert.ok(runBtn, 'expected Run Benchmark button');
+
+    await TestRenderer.act(async () => {
+      await (runBtn!.props.onClick as () => Promise<void>)();
+    });
+
+    assert.ok(runPayload, 'expected runAdminEvaluation to be invoked');
+    assert.equal(runPayload!.modelId, CONFIGURED_LM_STUDIO.id);
+    assert.equal(runPayload!.datasetName, 'luxembourg-core-text');
+
+    const updatedText = textOf(renderer!.toJSON()).join(' ');
+    assert.match(updatedText, /LM Studio Local Vision \(Qwen3-VL\)/);
+    assert.match(updatedText, /luxembourg-core-text/);
+    assert.match(updatedText, /Below Threshold/);
+    assert.match(updatedText, /83\.3%/);
+    assert.match(updatedText, /16\.7%/);
+    assert.match(updatedText, /320 ms/);
+
+    TestRenderer.act(() => renderer!.unmount());
   });
 });

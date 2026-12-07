@@ -28,6 +28,7 @@ import {
   FormMappingDto,
   ModelDefinitionDto,
   ModelRouteDto,
+  EvaluationDatasetName,
   EvaluationRunDto,
   AuditEventDto,
   TaxDeadlineDto,
@@ -231,6 +232,11 @@ export function AdminConsoleView() {
   });
   const [isSubmittingRoute, setIsSubmittingRoute] = useState(false);
 
+  const [selectedEvalModelId, setSelectedEvalModelId] = useState<string>('');
+  const [selectedEvalDataset, setSelectedEvalDataset] =
+    useState<EvaluationDatasetName>('luxembourg-core-text');
+  const [isRunningEvaluation, setIsRunningEvaluation] = useState(false);
+
   const showToast = (type: 'success' | 'error' | 'info', message: string) => {
     setNotification({ type, message });
     setTimeout(() => {
@@ -270,7 +276,17 @@ export function AdminConsoleView() {
       if (rulesRes.data) setTaxRules(rulesRes.data);
       if (deadlinesRes.data) setDeadlines(deadlinesRes.data);
       if (formsRes.data) setForms(formsRes.data);
-      if (modelsRes.data) setModels(modelsRes.data);
+      if (modelsRes.data) {
+        setModels(modelsRes.data);
+        const activeModels = modelsRes.data.filter((m) => m.status === 'ACTIVE');
+        const preferred =
+          activeModels.find((m) => Boolean(m.endpointUrl)) ??
+          activeModels.find((m) => m.id === 'builtin-rule-parser') ??
+          activeModels[0];
+        setSelectedEvalModelId((prev) =>
+          prev && activeModels.some((m) => m.id === prev) ? prev : (preferred?.id ?? ''),
+        );
+      }
       if (routesRes.data) setRoutes(routesRes.data);
       if (evalsRes.data) setEvaluations(evalsRes.data);
       if (auditRes.data) setAuditEvents(auditRes.data);
@@ -637,6 +653,50 @@ export function AdminConsoleView() {
       showToast('error', err.message);
     } finally {
       setIsSubmittingRoute(false);
+    }
+  };
+
+  const handleSelectEvalModel = (nextModelId: string) => {
+    setSelectedEvalModelId(nextModelId);
+    const model = models.find((m) => m.id === nextModelId);
+    if (!model) return;
+    if (selectedEvalDataset === 'luxembourg-core-vision' && !model.capabilities.includes('VISION')) {
+      setSelectedEvalDataset('luxembourg-core-text');
+    } else if (
+      selectedEvalDataset === 'luxembourg-core-text' &&
+      !model.capabilities.includes('TEXT') &&
+      model.capabilities.includes('VISION')
+    ) {
+      setSelectedEvalDataset('luxembourg-core-vision');
+    }
+  };
+
+  const handleRunEvaluation = async () => {
+    if (!selectedEvalModelId) {
+      showToast('error', 'Select an active engine or model to benchmark');
+      return;
+    }
+    setIsRunningEvaluation(true);
+    try {
+      const res = await apiClient.runAdminEvaluation({
+        modelId: selectedEvalModelId,
+        datasetName: selectedEvalDataset,
+      });
+      if (res.error) {
+        showToast('error', `Benchmark failed: ${res.error}`);
+      } else if (res.data) {
+        showToast(
+          res.data.passedThreshold ? 'success' : 'info',
+          res.data.passedThreshold
+            ? `Benchmark passed: ${(res.data.exactMatchRate * 100).toFixed(1)}% exact match (${res.data.avgLatencyMs}ms avg)`
+            : `Benchmark recorded below threshold: ${(res.data.exactMatchRate * 100).toFixed(1)}% exact match, ${(res.data.hallucinationRate * 100).toFixed(1)}% hallucination`,
+        );
+        await loadAdminData();
+      }
+    } catch (err: any) {
+      showToast('error', `Benchmark error: ${err?.message || 'Unexpected error'}`);
+    } finally {
+      setIsRunningEvaluation(false);
     }
   };
 
@@ -1361,55 +1421,171 @@ export function AdminConsoleView() {
       })()}
 
       {/* Subtab 3: Golden Evaluations */}
-      {activeSubTab === 'evals' && (
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-[#161920] dark:shadow-none">
-          <h3 className="mb-1 text-sm font-bold text-slate-900 dark:text-zinc-50">
-            Luxembourg Golden Benchmark Evaluations
-          </h3>
-          <p className="mb-4 text-xs text-slate-500 dark:text-zinc-400">
-            No model route activates without exceeding the 90% exact-match and 0% hallucination thresholds on anonymised golden sets.
-          </p>
-          <div className="space-y-4">
-            {evaluations.map((ev) => (
-              <div key={ev.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100">{ev.datasetName}</h4>
-                  <StatusBadge tone="success">
-                    <Check className="h-3 w-3" aria-hidden="true" />
-                    <span>Threshold Passed</span>
-                  </StatusBadge>
-                </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-                  <div>
-                    <span className="text-slate-500 dark:text-zinc-400">Exact Match Rate</span>
-                    <p className="tabular-nums text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                      {(ev.exactMatchRate * 100).toFixed(1)}%
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-zinc-400">Schema Valid</span>
-                    <p className="tabular-nums text-sm font-bold text-slate-900 dark:text-zinc-100">
-                      {(ev.schemaValidRate * 100).toFixed(1)}%
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-zinc-400">Hallucination Rate</span>
-                    <p className="tabular-nums text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                      {(ev.hallucinationRate * 100).toFixed(1)}%
-                    </p>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-zinc-400">Avg Latency</span>
-                    <p className="tabular-nums text-sm font-bold text-slate-900 dark:text-zinc-100">
-                      {ev.avgLatencyMs} ms
-                    </p>
-                  </div>
-                </div>
+      {activeSubTab === 'evals' && (() => {
+        const activeEvalModels = models.filter((m) => m.status === 'ACTIVE');
+
+        return (
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-[#161920] dark:shadow-none">
+            <div className="mb-5 flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end dark:border-zinc-800">
+              <div>
+                <h3 className="mb-1 text-sm font-bold text-slate-900 dark:text-zinc-50">
+                  Luxembourg Golden Benchmark Evaluations
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Run anonymised synthetic Luxembourg tax fixtures against built-in engines or configured endpoints to verify 90%+ exact-match, 95%+ schema validity, and 0% hallucination thresholds.
+                </p>
               </div>
-            ))}
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <div>
+                  <label
+                    htmlFor="eval-model-select"
+                    className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-zinc-300"
+                  >
+                    Target Model / Engine
+                  </label>
+                  <select
+                    id="eval-model-select"
+                    value={selectedEvalModelId}
+                    onChange={(e) => handleSelectEvalModel(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none sm:w-64 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
+                  >
+                    {activeEvalModels.length === 0 ? (
+                      <option value="">No active models available</option>
+                    ) : (
+                      activeEvalModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.displayName} ({m.capabilities.join('/')})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="eval-dataset-select"
+                    className="mb-1 block text-[11px] font-semibold text-slate-700 dark:text-zinc-300"
+                  >
+                    Golden Dataset
+                  </label>
+                  <select
+                    id="eval-dataset-select"
+                    value={selectedEvalDataset}
+                    onChange={(e) => setSelectedEvalDataset(e.target.value as EvaluationDatasetName)}
+                    className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-950 focus:border-zinc-950 focus:outline-none sm:w-56 dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
+                  >
+                    <option value="luxembourg-core-text">luxembourg-core-text (6 text fixtures)</option>
+                    <option value="luxembourg-core-vision">luxembourg-core-vision (1 PNG scan)</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleRunEvaluation}
+                  disabled={isRunningEvaluation || !selectedEvalModelId}
+                  className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-zinc-950 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                >
+                  {isRunningEvaluation ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{isRunningEvaluation ? 'Running...' : 'Run Benchmark'}</span>
+                </button>
+              </div>
+            </div>
+
+            {evaluations.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center dark:border-zinc-700 dark:bg-zinc-900/40">
+                <p className="mx-auto max-w-2xl text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
+                  No benchmark runs recorded yet. Select a built-in engine or configured AI model above and click Run Benchmark to measure exact match, schema validity, hallucination rate, and latency on Luxembourg golden fixtures.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {evaluations.map((ev) => {
+                  const resolvedModelName =
+                    models.find((m) => m.id === ev.modelId)?.displayName ??
+                    ev.modelDisplayName ??
+                    ev.modelId;
+
+                  return (
+                    <div
+                      key={ev.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/60"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-xs font-bold text-slate-900 dark:text-zinc-100">
+                              {ev.datasetName}
+                            </h4>
+                            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-zinc-800 dark:text-zinc-300">
+                              {resolvedModelName}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-400">
+                            Date: <span className="tabular-nums font-mono">{ev.evaluationDate}</span> •{' '}
+                            <span className="tabular-nums">{ev.totalExamples}</span> golden{' '}
+                            {ev.totalExamples === 1 ? 'example' : 'examples'}
+                          </p>
+                        </div>
+                        <StatusBadge tone={ev.passedThreshold ? 'success' : 'danger'}>
+                          {ev.passedThreshold ? (
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          <span>{ev.passedThreshold ? 'Threshold Passed' : 'Below Threshold'}</span>
+                        </StatusBadge>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+                        <div>
+                          <span className="text-slate-500 dark:text-zinc-400">Exact Match Rate</span>
+                          <p
+                            className={`tabular-nums text-sm font-bold ${
+                              ev.exactMatchRate >= 0.9
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-700 dark:text-rose-400'
+                            }`}
+                          >
+                            {`${(ev.exactMatchRate * 100).toFixed(1)}%`}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-zinc-400">Schema Valid</span>
+                          <p className="tabular-nums text-sm font-bold text-slate-900 dark:text-zinc-100">
+                            {`${(ev.schemaValidRate * 100).toFixed(1)}%`}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-zinc-400">Hallucination Rate</span>
+                          <p
+                            className={`tabular-nums text-sm font-bold ${
+                              ev.hallucinationRate === 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-rose-700 dark:text-rose-400'
+                            }`}
+                          >
+                            {`${(ev.hallucinationRate * 100).toFixed(1)}%`}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-zinc-400">Avg Latency</span>
+                          <p className="tabular-nums text-sm font-bold text-slate-900 dark:text-zinc-100">
+                            {`${ev.avgLatencyMs} ms`}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Subtab 4: Audit Trail */}
       {activeSubTab === 'audit' && (

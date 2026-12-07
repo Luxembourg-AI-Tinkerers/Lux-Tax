@@ -17,6 +17,7 @@ describe('Admin Governance & Model Registry (e2e)', () => {
   let adminUserId: string;
   let ordinaryUserId: string;
   let ordinaryToken: string;
+  let createdEvaluationRunId: string | undefined;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -94,6 +95,11 @@ describe('Admin Governance & Model Registry (e2e)', () => {
       await prisma.session.deleteMany({ where: { userId: ordinaryUserId } });
       await prisma.personProfile.deleteMany({ where: { userId: ordinaryUserId } });
       await prisma.user.deleteMany({ where: { id: ordinaryUserId } });
+    }
+    if (prisma && createdEvaluationRunId) {
+      await prisma
+        .$executeRawUnsafe('DELETE FROM ai_evaluation_runs WHERE id = $1;', createdEvaluationRunId)
+        .catch(() => {});
     }
     delete process.env.ADMIN_EMAILS;
 
@@ -217,7 +223,38 @@ describe('Admin Governance & Model Registry (e2e)', () => {
     expect(salaryRoute.maxDataClass).toBe('CUSTOMER_DOCUMENT');
   });
 
-  it('GET /api/admin/evaluations returns golden benchmark results passing quality thresholds', async () => {
+  it('POST /api/admin/evaluations/run executes real golden benchmark and GET /api/admin/evaluations returns persisted runs', async () => {
+    const initialRes = await app.inject({
+      method: 'GET',
+      url: '/api/admin/evaluations',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    expect(initialRes.statusCode).toBe(200);
+    const initialBody = JSON.parse(initialRes.payload);
+    expect(Array.isArray(initialBody)).toBe(true);
+    expect(initialBody.some((e: any) => String(e.id).startsWith('eval-lux-golden-2025-'))).toBe(false);
+
+    const runRes = await app.inject({
+      method: 'POST',
+      url: '/api/admin/evaluations/run',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        modelId: 'builtin-rule-parser',
+        datasetName: 'luxembourg-core-text',
+      },
+    });
+
+    expect(runRes.statusCode).toBe(201);
+    const runBody = JSON.parse(runRes.payload);
+    createdEvaluationRunId = runBody.id;
+    expect(runBody.modelId).toBe('builtin-rule-parser');
+    expect(runBody.datasetName).toBe('luxembourg-core-text');
+    expect(runBody.totalExamples).toBe(6);
+    expect(runBody.exactMatchRate).toBe(1);
+    expect(runBody.schemaValidRate).toBe(1);
+    expect(runBody.hallucinationRate).toBe(0);
+    expect(runBody.passedThreshold).toBe(true);
+
     const res = await app.inject({
       method: 'GET',
       url: '/api/admin/evaluations',
@@ -228,8 +265,10 @@ describe('Admin Governance & Model Registry (e2e)', () => {
     const body = JSON.parse(res.payload);
     expect(Array.isArray(body)).toBe(true);
     expect(body.length).toBeGreaterThan(0);
-    expect(body.every((e: any) => e.passedThreshold === true)).toBe(true);
-    expect(body.every((e: any) => e.exactMatchRate >= 0.9)).toBe(true);
+    const persisted = body.find((e: any) => e.id === createdEvaluationRunId);
+    expect(persisted).toBeDefined();
+    expect(persisted.passedThreshold).toBe(true);
+    expect(persisted.exactMatchRate).toBeGreaterThanOrEqual(0.9);
   });
 
   it('GET /api/admin/audit returns platform audit trail', async () => {
