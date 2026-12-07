@@ -26,6 +26,8 @@ export interface AdvisoryTaskSuggestion {
 }
 
 const MISSING_INFO_ROUTE_TASK = 'return.missing_information';
+const ADVISORY_CACHE_TTL_MS = 10 * 60_000;
+const ADVISORY_CACHE_MAX_ENTRIES = 200;
 const MAX_ADVISORY_SUGGESTIONS = 3;
 const MAX_TITLE_CHARS = 140;
 const MAX_DESCRIPTION_CHARS = 400;
@@ -203,9 +205,16 @@ function buildAdvisoryPrompt(summary: Record<string, unknown>): string {
   ].join('\n');
 }
 
+interface CachedAdvisory {
+  readonly suggestions: readonly AdvisoryTaskSuggestion[];
+  readonly expiresAt: number;
+}
+
 @Injectable()
 export class MissingInfoAdvisorService {
   private readonly logger = new Logger(MissingInfoAdvisorService.name);
+  private readonly cache = new Map<string, CachedAdvisory>();
+  private readonly inFlight = new Map<string, Promise<void>>();
 
   constructor(
     private readonly adminService: AdminService,
@@ -277,6 +286,50 @@ export class MissingInfoAdvisorService {
     }
 
     return [];
+  }
+
+  /**
+   * Non-blocking variant for request paths (Tax Profile load/save): returns the last
+   * suggestions computed for this exact redacted summary, and schedules a background
+   * refresh when none are cached or they expired. Never awaits model inference, so a
+   * slow or unreachable LLM can never stall the readiness response.
+   */
+  getCachedSuggestions(
+    input: RedactedReadinessInput,
+    rolloutSeed?: string,
+  ): readonly AdvisoryTaskSuggestion[] {
+    const key = `${rolloutSeed ?? ''}|${JSON.stringify(buildRedactedReadinessSummary(input))}`;
+    const cached = this.cache.get(key);
+    const now = Date.now();
+
+    if ((!cached || cached.expiresAt <= now) && !this.inFlight.has(key)) {
+      const refresh = this.suggestAdvisoryTasks(input, rolloutSeed)
+        .then((suggestions) => {
+          this.cache.delete(key);
+          this.cache.set(key, { suggestions, expiresAt: Date.now() + ADVISORY_CACHE_TTL_MS });
+          while (this.cache.size > ADVISORY_CACHE_MAX_ENTRIES) {
+            const oldestKey = this.cache.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.cache.delete(oldestKey);
+          }
+        })
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Background ${MISSING_INFO_ROUTE_TASK} refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        })
+        .finally(() => {
+          this.inFlight.delete(key);
+        });
+      this.inFlight.set(key, refresh);
+    }
+
+    return cached?.suggestions ?? [];
+  }
+
+  /** Resolves once every scheduled background refresh has settled (used by tests). */
+  async flushPending(): Promise<void> {
+    await Promise.all([...this.inFlight.values()]);
   }
 
   private async loadCallableModels(): Promise<readonly CallableModel[]> {

@@ -229,7 +229,9 @@ export class QuestionnaireService {
       });
     }
 
-    // 5. Optional redacted AI advisory suggestions (INFO-only, never alters completionScore)
+    // 5. Optional redacted AI advisory suggestions (INFO-only, never alters completionScore).
+    // Read from the advisor cache only; inference runs in the background so a slow LLM
+    // never blocks loading or saving the Tax Profile.
     if (this.missingInfoAdvisor) {
       try {
         const existingTypes = Array.from(
@@ -238,7 +240,7 @@ export class QuestionnaireService {
         const confirmedCategories = Array.from(
           new Set(workspace.confirmedFacts.map((f) => String(f.category))),
         );
-        const suggestions = await this.missingInfoAdvisor.suggestAdvisoryTasks(
+        const suggestions = this.missingInfoAdvisor.getCachedSuggestions(
           {
             taxYear: workspace.taxYear,
             taxClass: workspace.taxClass ?? 'UNRESOLVED',

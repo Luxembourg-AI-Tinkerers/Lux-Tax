@@ -382,8 +382,8 @@ describe('MissingInfoAdvisorService — return.missing_information route', () =>
       advisor,
     );
 
-    const result = await service.saveProfile('ws-pii-test', 'u-1', {
-      maritalStatus: 'MARRIED',
+    const profileInput = {
+      maritalStatus: 'MARRIED' as const,
       hasEmploymentIncome: true,
       hasPensionIncome: false,
       hasPrimaryResidenceMortgage: true,
@@ -392,7 +392,19 @@ describe('MissingInfoAdvisorService — return.missing_information route', () =>
       hasFreelanceIncome: true,
       childrenCount: 1,
       notes: 'Secret taxpayer note Jean-Luc 123456 EUR at Acme Corp',
-    });
+    };
+
+    // First save returns immediately (deterministic tasks only) and schedules inference.
+    const firstResult = await service.saveProfile('ws-pii-test', 'u-1', profileInput);
+    assert.equal(
+      firstResult.readiness.tasks.some((t) => t.taskType === TaskType.MISSING_FREELANCE_DOCUMENT),
+      false,
+    );
+    await advisor.flushPending();
+
+    // Next evaluation picks up the cached advisory suggestion without a second model call.
+    createdItems.length = 0;
+    const result = await service.saveProfile('ws-pii-test', 'u-1', profileInput);
 
     assert.equal(recordedPrompts.length, 1);
     const prompt = recordedPrompts[0];
@@ -414,5 +426,63 @@ describe('MissingInfoAdvisorService — return.missing_information route', () =>
     );
     assert.ok(advisoryItem);
     assert.equal(advisoryItem.severity, TaskSeverity.INFO);
+  });
+
+  test('QuestionnaireService.getProfileAndTasks never blocks on a slow or hanging advisory model', async () => {
+    const hangingModel = makeCallableModel({
+      id: 'mdl-lmstudio-text',
+      providerType: 'LOCAL',
+      capabilities: ['TEXT'],
+      permittedDataClass: 'CUSTOMER_DOCUMENT',
+      endpointUrl: 'http://127.0.0.1:1234/v1',
+    });
+
+    let invocations = 0;
+    const advisor = new MissingInfoAdvisorService(
+      makeAdminStub([makeRoute(hangingModel.id, { timeoutMs: 180_000 })], [hangingModel]),
+      () => {
+        invocations += 1;
+        return new Promise<string | null>(() => {});
+      },
+    );
+
+    const prismaStub = {
+      taxYearWorkspace: {
+        findUnique: async () => ({
+          id: 'ws-slow-llm',
+          taxYear: 2025,
+          taxClass: 'CLASS_1',
+          residenceStatus: 'RESIDENT',
+          taxProfile: null,
+          household: { members: [{ userId: 'u-1' }] },
+          confirmedFacts: [],
+          extractedFacts: [],
+        }),
+        update: async () => ({}),
+      },
+      missingInformationItem: {
+        findMany: async () => [],
+        deleteMany: async () => ({ count: 0 }),
+        create: async ({ data }: { data: Record<string, unknown> }) => data,
+      },
+    };
+
+    const service = new QuestionnaireService(
+      prismaStub as never,
+      { invalidateForChange: async () => {} } as never,
+      advisor,
+    );
+
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([
+      service.getProfileAndTasks('ws-slow-llm').then(() => 'loaded' as const),
+      new Promise<'timed-out'>((resolve) => {
+        timer = setTimeout(() => resolve('timed-out'), 1_000);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    assert.equal(outcome, 'loaded', 'Tax Profile must load without waiting for LLM inference');
+    assert.equal(invocations, 1, 'Advisory inference is still scheduled in the background');
   });
 });
