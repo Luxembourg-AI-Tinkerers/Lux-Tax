@@ -1,16 +1,21 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { DocumentType } from '@luxtax/contracts';
 import type { ModelDefinitionDto, ModelRouteDto } from '@luxtax/contracts';
 import {
   EXTRACTION_FIELD_NAMES,
   VISION_EXTRACTION_JSON_SCHEMA,
+  buildTextExtractionPrompt,
   buildVisionPrompt,
   modelMaySeeDataClass,
   normalizeAmount,
   parseVisionExtraction,
   resolveChatCompletionsUrl,
+  resolveExecutionChain,
   resolveVisionChain,
+  selectDocumentRouteTasks,
+  shouldRouteByRollout,
 } from '../src/modules/documents/extraction/vision-contract';
 
 const model = (overrides: Partial<ModelDefinitionDto> & Pick<ModelDefinitionDto, 'id'>): ModelDefinitionDto => ({
@@ -289,5 +294,119 @@ describe('vision contract — OpenAI / LM Studio endpoint and schema', () => {
     assert.equal(VISION_EXTRACTION_JSON_SCHEMA.json_schema.strict, true);
     assert.ok(VISION_EXTRACTION_JSON_SCHEMA.json_schema.schema.properties.documentType);
     assert.ok(VISION_EXTRACTION_JSON_SCHEMA.json_schema.schema.properties.fields);
+  });
+});
+
+describe('vision contract — document route selection, rollout & text prompt', () => {
+  test('selectDocumentRouteTasks maps dedicated document types and falls back to receipt_scan', () => {
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.SALARY_CERTIFICATE), [
+      'document.extract.salary_certificate',
+      'document.ocr.receipt_scan',
+    ]);
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.MORTGAGE_CERTIFICATE), [
+      'document.extract.mortgage_certificate',
+      'document.ocr.receipt_scan',
+    ]);
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.FREELANCE_INVOICE), [
+      'document.extract.freelance_invoice',
+      'document.ocr.receipt_scan',
+    ]);
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.BUSINESS_EXPENSE), [
+      'document.extract.business_expense',
+      'document.ocr.receipt_scan',
+    ]);
+
+    // Explicit non-UNKNOWN hint overrides preliminaryType; UNKNOWN falls back to preliminaryType.
+    assert.deepEqual(
+      selectDocumentRouteTasks(DocumentType.FREELANCE_INVOICE, DocumentType.SALARY_CERTIFICATE),
+      ['document.extract.freelance_invoice', 'document.ocr.receipt_scan'],
+    );
+    assert.deepEqual(
+      selectDocumentRouteTasks(DocumentType.UNKNOWN, DocumentType.MORTGAGE_CERTIFICATE),
+      ['document.extract.mortgage_certificate', 'document.ocr.receipt_scan'],
+    );
+    assert.deepEqual(selectDocumentRouteTasks(null, DocumentType.BUSINESS_EXPENSE), [
+      'document.extract.business_expense',
+      'document.ocr.receipt_scan',
+    ]);
+
+    // Other document types or undefined fall back directly to receipt_scan.
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.RECEIPT), ['document.ocr.receipt_scan']);
+    assert.deepEqual(selectDocumentRouteTasks(DocumentType.CHILDCARE_INVOICE), ['document.ocr.receipt_scan']);
+    assert.deepEqual(selectDocumentRouteTasks(null), ['document.ocr.receipt_scan']);
+  });
+
+  test('shouldRouteByRollout handles 0, 100, invalid values, and deterministic 50% bucketing', () => {
+    assert.equal(shouldRouteByRollout(0, 'seed-a'), false);
+    assert.equal(shouldRouteByRollout(-5, 'seed-a'), false);
+    assert.equal(shouldRouteByRollout(Number.NaN, 'seed-a'), false);
+    assert.equal(shouldRouteByRollout(100, 'seed-a'), true);
+    assert.equal(shouldRouteByRollout(150, 'seed-a'), true);
+
+    const seed = 'document.extract.salary_certificate:cert-2025.pdf';
+    const digest = createHash('sha256').update(seed).digest();
+    const bucket = ((digest[0] << 8) | digest[1]) % 100;
+
+    assert.equal(shouldRouteByRollout(bucket, seed), false);
+    assert.equal(shouldRouteByRollout(bucket + 1, seed), true);
+    assert.equal(shouldRouteByRollout(50, seed), shouldRouteByRollout(50, seed));
+
+    let routedCount = 0;
+    for (let i = 0; i < 200; i += 1) {
+      if (shouldRouteByRollout(50, `doc-seed-${i}`)) routedCount += 1;
+    }
+    assert.ok(routedCount > 40 && routedCount < 160, `expected ~50% split, got ${routedCount}/200`);
+  });
+
+  test('resolveExecutionChain filters by capability (TEXT vs VISION), rollout, endpoint, status, and data class', () => {
+    const textOnly = model({ id: 'text-only', capabilities: ['TEXT'] });
+    const visionOnly = model({ id: 'vision-only', capabilities: ['VISION'] });
+    const both = model({ id: 'both', capabilities: ['TEXT', 'VISION'] });
+    const publicText = model({ id: 'public-text', capabilities: ['TEXT'], permittedDataClass: 'PUBLIC' });
+    const canaryText = model({ id: 'canary-text', capabilities: ['TEXT'], status: 'CANARY' });
+    const builtinNoUrl = model({ id: 'builtin-rule-parser', capabilities: ['TEXT'], endpointUrl: undefined });
+
+    const r = route({
+      taskName: 'document.extract.salary_certificate',
+      primaryModelId: 'text-only',
+      fallbackModelIds: ['vision-only', 'public-text', 'canary-text', 'builtin-rule-parser', 'both', 'text-only'],
+      maxDataClass: 'CUSTOMER_DOCUMENT',
+      activeRolloutPercentage: 100,
+    });
+
+    assert.deepEqual(
+      resolveExecutionChain(r, [textOnly, visionOnly, both, publicText, canaryText, builtinNoUrl], 'TEXT').map(
+        (m) => m.id,
+      ),
+      ['text-only', 'both'],
+    );
+    assert.deepEqual(
+      resolveExecutionChain(r, [textOnly, visionOnly, both, publicText, canaryText, builtinNoUrl], 'VISION').map(
+        (m) => m.id,
+      ),
+      ['vision-only', 'both'],
+    );
+
+    // Rollout 0 blocks all models on the route.
+    assert.deepEqual(
+      resolveExecutionChain({ ...r, activeRolloutPercentage: 0 }, [textOnly, both], 'TEXT', 'any-seed'),
+      [],
+    );
+    assert.deepEqual(resolveExecutionChain(null, [textOnly, both], 'TEXT'), []);
+  });
+
+  test('buildTextExtractionPrompt includes all 24 fields, rules, and truncates rawText over 16000 chars', () => {
+    const oversized = `${'A'.repeat(16_000)}${'TRUNCATED_OVER_16K_'.repeat(200)}`;
+    const prompt = buildTextExtractionPrompt(oversized, 'salary-note.pdf', DocumentType.SALARY_CERTIFICATE);
+
+    for (const field of EXTRACTION_FIELD_NAMES) {
+      assert.ok(prompt.includes(field), `text prompt is missing ${field}`);
+    }
+    assert.match(prompt, /Never guess/);
+    assert.match(prompt, /SALARY_CERTIFICATE/);
+    assert.match(prompt, /salary-note\.pdf/);
+    assert.ok(prompt.includes('A'.repeat(16_000)));
+    assert.equal(prompt.includes('TRUNCATED_OVER_16K_'), false, 'text beyond 16,000 characters must be truncated');
+    assert.ok(prompt.length < 18_000);
   });
 });

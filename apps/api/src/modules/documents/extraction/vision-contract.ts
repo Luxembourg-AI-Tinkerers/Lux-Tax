@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DocumentType } from '@luxtax/contracts';
 import type { ModelDefinitionDto, ModelRouteDto } from '@luxtax/contracts';
 
@@ -61,12 +62,9 @@ export interface VisionExtraction {
   rejectedFields: string[];
 }
 
-/**
- * The prompt. It pins the JSON shape and the field vocabulary, and it forbids
- * the two habits that damage a tax return: inventing a figure and rounding a
- * printed one.
- */
-export function buildVisionPrompt(fileName: string, hint: DocumentType | null): string {
+const MAX_TEXT_PROMPT_CHARS = 16_000;
+
+function buildExtractionPromptLines(subjectLine: string, hint: DocumentType | null): string[] {
   const hintLine =
     hint && hint !== DocumentType.UNKNOWN
       ? `The uploader says this is a ${hint}. Confirm or correct that.`
@@ -74,7 +72,7 @@ export function buildVisionPrompt(fileName: string, hint: DocumentType | null): 
 
   return [
     'You read Luxembourg tax documents for a resident income tax return.',
-    `Analyse the attached document "${fileName}". ${hintLine}`,
+    `${subjectLine} ${hintLine}`,
     '',
     'Rules:',
     '- Copy figures exactly as printed. Do not round, and do not compute a total that is not printed.',
@@ -88,6 +86,33 @@ export function buildVisionPrompt(fileName: string, hint: DocumentType | null): 
     'Answer with JSON only, no prose and no code fence:',
     '{"documentType":"SALARY_CERTIFICATE","confidence":0.95,"snippet":"the printed line you read it from",',
     '"fields":[{"name":"grossSalary","value":"76800.00","confidence":0.95,"snippet":"101. Remuneration brute 76800.00"}]}',
+  ];
+}
+
+/**
+ * The prompt. It pins the JSON shape and the field vocabulary, and it forbids
+ * the two habits that damage a tax return: inventing a figure and rounding a
+ * printed one.
+ */
+export function buildVisionPrompt(fileName: string, hint: DocumentType | null): string {
+  return buildExtractionPromptLines(`Analyse the attached document "${fileName}".`, hint).join('\n');
+}
+
+/**
+ * Text-only extraction prompt sharing the exact vocabulary, rules, and strict
+ * JSON schema as vision extraction, capped at 16,000 characters of input text.
+ */
+export function buildTextExtractionPrompt(
+  rawText: string,
+  fileName: string,
+  hint: DocumentType | null,
+): string {
+  const truncated = rawText.slice(0, MAX_TEXT_PROMPT_CHARS);
+  return [
+    ...buildExtractionPromptLines(`Analyse the extracted text of document "${fileName}".`, hint),
+    '',
+    'Document text:',
+    truncated,
   ].join('\n');
 }
 
@@ -238,6 +263,84 @@ export function modelMaySeeDataClass(model: ModelDefinitionDto, routeMaxDataClas
   return permitted >= required;
 }
 
+export type DocumentRouteTask =
+  | 'document.extract.salary_certificate'
+  | 'document.extract.mortgage_certificate'
+  | 'document.extract.freelance_invoice'
+  | 'document.extract.business_expense'
+  | 'document.ocr.receipt_scan';
+
+const DOCUMENT_ROUTE_BY_TYPE: Partial<Record<DocumentType, DocumentRouteTask>> = {
+  [DocumentType.SALARY_CERTIFICATE]: 'document.extract.salary_certificate',
+  [DocumentType.MORTGAGE_CERTIFICATE]: 'document.extract.mortgage_certificate',
+  [DocumentType.FREELANCE_INVOICE]: 'document.extract.freelance_invoice',
+  [DocumentType.BUSINESS_EXPENSE]: 'document.extract.business_expense',
+};
+
+/**
+ * Selects the ordered route task names to try for a document.
+ * Dedicated `document.extract.*` routes run first when a specific type is
+ * known (explicit non-UNKNOWN hint, or preliminary parser classification),
+ * followed by `document.ocr.receipt_scan` as the fallback route.
+ */
+export function selectDocumentRouteTasks(
+  hint: DocumentType | null,
+  preliminaryType?: DocumentType,
+): readonly DocumentRouteTask[] {
+  const effective = hint && hint !== DocumentType.UNKNOWN ? hint : preliminaryType;
+  const dedicated = effective ? DOCUMENT_ROUTE_BY_TYPE[effective] : undefined;
+  return dedicated ? [dedicated, 'document.ocr.receipt_scan'] : ['document.ocr.receipt_scan'];
+}
+
+/**
+ * Deterministic rollout gate using SHA-256 bucketing on `seed`.
+ */
+export function shouldRouteByRollout(rolloutPercentage: number, seed: string): boolean {
+  if (!Number.isFinite(rolloutPercentage) || rolloutPercentage <= 0) return false;
+  if (rolloutPercentage >= 100) return true;
+  const digest = createHash('sha256').update(seed).digest();
+  const bucket = ((digest[0] << 8) | digest[1]) % 100;
+  return bucket < rolloutPercentage;
+}
+
+/**
+ * Resolves the ordered, deduplicated HTTP model execution chain for a route and
+ * required capability (`VISION` or `TEXT`), enforcing rollout gate, status,
+ * endpoint presence, and data-class fence (M3).
+ */
+export function resolveExecutionChain<T extends ModelDefinitionDto>(
+  route: ModelRouteDto | null,
+  models: readonly T[],
+  capability: 'VISION' | 'TEXT',
+  rolloutSeed?: string,
+): T[] {
+  if (!route) return [];
+  if (!shouldRouteByRollout(route.activeRolloutPercentage, rolloutSeed ?? route.taskName)) {
+    return [];
+  }
+
+  const eligible = new Map(models.map((model) => [model.id, model]));
+  const ordered: T[] = [];
+  const seen = new Set<string>();
+
+  const consider = (id: string | null | undefined): void => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const model = eligible.get(id);
+    if (!model) return;
+    if (model.status !== 'ACTIVE') return;
+    if (!model.capabilities.includes(capability)) return;
+    if (!model.endpointUrl?.trim()) return;
+    if (!modelMaySeeDataClass(model, route.maxDataClass)) return;
+    ordered.push(model);
+  };
+
+  consider(route.primaryModelId);
+  for (const fallback of route.fallbackModelIds ?? []) consider(fallback);
+
+  return ordered;
+}
+
 /**
  * The models to try, in order: the route's primary, then its fallbacks.
  *
@@ -251,29 +354,7 @@ export function resolveVisionChain(
   route: ModelRouteDto | null,
   models: readonly ModelDefinitionDto[],
 ): ModelDefinitionDto[] {
-  // No route means no task is configured for OCR: an empty chain, not a guess.
-  if (!route) return [];
-
-  const eligible = new Map(models.map((model) => [model.id, model]));
-  const ordered: ModelDefinitionDto[] = [];
-  const seen = new Set<string>();
-
-  const consider = (id: string | null | undefined): void => {
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    const model = eligible.get(id);
-    if (!model) return;
-    if (model.status !== 'ACTIVE') return;
-    if (!model.capabilities.includes('VISION')) return;
-    if (!model.endpointUrl) return;
-    if (!modelMaySeeDataClass(model, route.maxDataClass)) return;
-    ordered.push(model);
-  };
-
-  consider(route.primaryModelId);
-  for (const fallback of route.fallbackModelIds ?? []) consider(fallback);
-
-  return ordered;
+  return resolveExecutionChain(route, models, 'VISION');
 }
 
 /**
