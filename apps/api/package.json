@@ -1,6 +1,6 @@
 {
   "name": "@luxtax/api",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "private": true,
   "scripts": {
     "prebuild": "rimraf dist",

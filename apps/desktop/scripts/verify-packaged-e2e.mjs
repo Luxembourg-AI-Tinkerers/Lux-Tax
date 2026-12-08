@@ -299,7 +299,34 @@ async function main() {
     assert.ok(qElapsedMs < 5000, \`Tax Profile questionnaire must not block on LLM inference (took \${qElapsedMs}ms)\`);
     const qBody = await qRes.json();
     assert.ok(qBody.answers && qBody.readiness, 'Questionnaire response must include answers and readiness');
-    console.log(\`PASS: Tax Profile questionnaire loaded non-blocking in \${qElapsedMs}ms.\`);
+    assert.equal(typeof qBody.answers.hasEmploymentIncome, 'boolean', 'Seeded profile must include normalized booleans');
+    assert.equal(typeof qBody.answers.hasPensionIncome, 'boolean', 'Seeded profile must include normalized booleans');
+
+    // Regression: saving the loaded seeded Tax Profile must succeed with 200 (never "expected boolean, received undefined")
+    const qSaveRes = await fetch(\`\${apiBaseUrl}/api/workspaces/\${workspaces[0].id}/questionnaire\`, {
+      method: 'PUT',
+      headers: {
+        Authorization: \`Bearer \${userToken}\`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(qBody.answers),
+    });
+    assert.equal(qSaveRes.status, 200, \`PUT /questionnaire on seeded profile must succeed (got HTTP \${qSaveRes.status})\`);
+
+    // Regression: malformed questionnaire payload must name offending fields, never bare "Invalid input: expected boolean, received undefined"
+    const qBadRes = await fetch(\`\${apiBaseUrl}/api/workspaces/\${workspaces[0].id}/questionnaire\`, {
+      method: 'PUT',
+      headers: {
+        Authorization: \`Bearer \${userToken}\`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ maritalStatus: 'SINGLE' }),
+    });
+    assert.equal(qBadRes.status, 400, 'Incomplete questionnaire payload must return 400');
+    const qBadBody = await qBadRes.json();
+    assert.match(String(qBadBody.message || ''), /hasEmploymentIncome/, 'Validation error must identify missing field');
+    assert.doesNotMatch(String(qBadBody.message || ''), /^Invalid input:/, 'Validation error must not be bare Zod text');
+    console.log(\`PASS: Tax Profile questionnaire loaded non-blocking in \${qElapsedMs}ms, saved cleanly, and returns field-named validation errors.\`);
 
     // --- SCENARIO 3: In-place Upgrade & Reconfigure (preserves accounts, passwords, secrets, households) ---
     console.log('\\n--- Attempt 3 (In-Place Upgrade): detecting previous install, preserving DB/secrets/accounts, syncing AI routes ---');
