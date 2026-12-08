@@ -231,6 +231,8 @@ export class DocumentsService {
       extractedFactsCount: extractionResult.fields.length,
       ocrRequired: extractionResult.needsOcr,
       extractionSource: extractionResult.source,
+      extractionReason: extractionResult.reason,
+      modelUsed: extractionResult.modelUsed,
       createdAt: document.createdAt.toISOString(),
       updatedAt: document.updatedAt.toISOString(),
     };
@@ -270,32 +272,44 @@ export class DocumentsService {
         _count: {
           select: { extractedFacts: true },
         },
+        extractions: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { rawJson: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    return docs.map((doc) => ({
-      id: doc.id,
-      workspaceId: doc.workspaceId,
-      uploaderId: doc.uploaderId,
-      ownerId: doc.ownerId,
-      ownerEmail: doc.owner?.email || null,
-      fileName: doc.fileName,
-      originalName: doc.originalName,
-      mimeType: doc.mimeType,
-      fileSize: doc.fileSize,
-      sha256Hash: doc.sha256Hash,
-      documentType: doc.documentType as DocumentType,
-      status: doc.status as DocumentStatus,
-      visibility: doc.visibility as DocumentVisibility,
-      pageCount: doc.pageCount,
-      taxYear: workspace.taxYear,
-      extractedFactsCount: doc._count.extractedFacts,
-      ocrRequired: doc.ocrRequired,
-      extractionSource: doc.extractionSource,
-      createdAt: doc.createdAt.toISOString(),
-      updatedAt: doc.updatedAt.toISOString(),
-    }));
+    return docs.map((doc) => {
+      const latestRaw = (doc.extractions?.[0]?.rawJson ?? null) as
+        | { reason?: unknown; modelUsed?: unknown }
+        | null;
+      return {
+        id: doc.id,
+        workspaceId: doc.workspaceId,
+        uploaderId: doc.uploaderId,
+        ownerId: doc.ownerId,
+        ownerEmail: doc.owner?.email || null,
+        fileName: doc.fileName,
+        originalName: doc.originalName,
+        mimeType: doc.mimeType,
+        fileSize: doc.fileSize,
+        sha256Hash: doc.sha256Hash,
+        documentType: doc.documentType as DocumentType,
+        status: doc.status as DocumentStatus,
+        visibility: doc.visibility as DocumentVisibility,
+        pageCount: doc.pageCount,
+        taxYear: workspace.taxYear,
+        extractedFactsCount: doc._count.extractedFacts,
+        ocrRequired: doc.ocrRequired,
+        extractionSource: doc.extractionSource,
+        extractionReason: typeof latestRaw?.reason === 'string' ? latestRaw.reason : null,
+        modelUsed: typeof latestRaw?.modelUsed === 'string' ? latestRaw.modelUsed : null,
+        createdAt: doc.createdAt.toISOString(),
+        updatedAt: doc.updatedAt.toISOString(),
+      };
+    });
   }
 
   /**
@@ -333,11 +347,15 @@ export class DocumentsService {
     }
 
     const fileBuffer = fs.readFileSync(resolvedPath);
+    const existingHint =
+      document.documentType && document.documentType !== DocumentType.UNKNOWN
+        ? (document.documentType as DocumentType)
+        : null;
     const extraction = await this.receiptAiVisionService.processReceiptOrDocument(
       fileBuffer,
       document.originalName,
       document.mimeType,
-      null,
+      existingHint,
     );
 
     // A figure the user already confirmed must not come back as a candidate: the
@@ -449,6 +467,8 @@ export class DocumentsService {
       extractedFactsCount,
       ocrRequired: extraction.needsOcr,
       extractionSource: extraction.source,
+      extractionReason: extraction.reason,
+      modelUsed: extraction.modelUsed,
       createdAt: refreshed.createdAt.toISOString(),
       updatedAt: refreshed.updatedAt.toISOString(),
     };

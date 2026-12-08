@@ -21,6 +21,10 @@ export interface DocumentDto {
   ocrRequired?: boolean;
   /** Which reader produced the text: a PDF text layer, text, or a vision model. */
   extractionSource?: 'TEXT_LAYER' | 'EMBEDDED_TEXT' | 'PLAIN_TEXT' | 'VISION' | 'OCR' | 'NONE';
+  /** Human-readable explanation when OCR is needed or a model could not read the file. */
+  extractionReason?: string | null;
+  /** Which parser, OCR engine, or AI model handled the latest extraction pass. */
+  modelUsed?: string | null;
   createdAt: string;
   updatedAt: string;
 }

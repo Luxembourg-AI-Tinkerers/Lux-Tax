@@ -2,9 +2,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import { AdminService, type CallableModel } from '../admin/admin.service';
 import { DocumentType, FactCategory, type ModelRouteDto } from '@luxtax/contracts';
 import { readDocumentText } from './text/document-text';
-import { extractPdfPageImages, type PdfPageImage } from './text/pdf-images';
+import {
+  extractPdfPageImages,
+  inspectPdfImages,
+  type PdfPageImage,
+} from './text/pdf-images';
 import { TesseractCliOcrEngine, type OcrEngine } from './ocr/ocr-engine';
-import { invokeAiModel, type AiInferenceImage } from './extraction/ai-model-client';
+import {
+  invokeAiModel,
+  type AiInferenceDocument,
+  type AiInferenceImage,
+} from './extraction/ai-model-client';
 import {
   extractDeterministicDocument,
   stripAccents,
@@ -16,9 +24,12 @@ import {
   VISION_EXTRACTION_JSON_SCHEMA,
   buildTextExtractionPrompt,
   buildVisionPrompt,
+  diagnoseSkippedRouteModels,
   parseVisionExtraction,
   resolveExecutionChain,
   selectDocumentRouteTasks,
+  selectFallbackDocumentTasks,
+  shouldRouteByRollout,
   type VisionExtraction,
   type VisionField,
 } from './extraction/vision-contract';
@@ -41,6 +52,18 @@ export interface ReceiptAiExtractionResult {
   textCharacters: number;
   /** Field names a model returned that this application cannot store. */
   rejectedFields: string[];
+}
+
+interface RoutedModelOutcome {
+  readonly match: { model: CallableModel; parsed: VisionExtraction } | null;
+  readonly failures: readonly string[];
+  readonly skippedDiagnostics: readonly string[];
+}
+
+interface VisionAttemptOutcome {
+  readonly result: ReceiptAiExtractionResult | null;
+  readonly failures: readonly string[];
+  readonly skippedDiagnostics: readonly string[];
 }
 
 const DEFAULT_VISION_TIMEOUT_MS = 20_000;
@@ -69,9 +92,6 @@ export class ReceiptAiVisionService {
 
   constructor(
     private readonly adminService: AdminService,
-    // Supplied by the module's factory (and by tests) as any implementation of
-    // the port. The default keeps a plain `new ReceiptAiVisionService(admin)`
-    // working, with OCR simply unconfigured.
     private readonly ocrEngine: OcrEngine = new TesseractCliOcrEngine(),
     private readonly modelInvoker: typeof invokeAiModel = invokeAiModel,
   ) {}
@@ -79,14 +99,14 @@ export class ReceiptAiVisionService {
   /**
    * Turns an uploaded document into candidate tax facts.
    *
-   * Three outcomes, and the third is the one that used to lie:
-   *  1. the file has a text layer (PDF) or is text → the deterministic parser
-   *     reads it, and when it cannot extract figures/type, a routed TEXT model
-   *     reads the extracted text;
-   *  2. it has no text layer (photo, scan) and a vision model is registered →
-   *     the model reads it, through a validated JSON contract;
-   *  3. neither → local OCR runs (with TEXT-model fallback if layout is
-   *     unrecognized), or the document is marked as needing OCR.
+   * Pipeline:
+   *  1. Text layer (PDF content/Form XObjects/AcroForm) or plain text ->
+   *     deterministic parser, falling back to a routed TEXT model if empty/UNKNOWN,
+   *     and to vision/OCR on embedded page images for hybrid PDFs;
+   *  2. Image or scan PDF -> routed VISION models (page images, or native PDF
+   *     attachment for cloud models when image codecs are unsupported);
+   *  3. Local OCR fallback (Tesseract + TEXT model if layout is unfamiliar);
+   *  4. Honest `NEEDS_OCR` state carrying the concrete reason why extraction failed.
    */
   async processReceiptOrDocument(
     fileBuffer: Buffer,
@@ -113,36 +133,140 @@ export class ReceiptAiVisionService {
         return { ...textModel, pageCount: documentText.pageCount, textCharacters: documentText.detail.characters };
       }
 
+      // Hybrid PDF fallback: some scanned PDFs carry a short text header/footer
+      // (>40 chars) with zero extractable figures while the actual amounts sit in
+      // an embedded page image. Only runs when page images exist (never vector PDFs).
+      if (mimeType === 'application/pdf' && parsed.fields.length === 0) {
+        const embeddedImages = extractPdfPageImages(fileBuffer);
+        if (embeddedImages.length > 0) {
+          const effectiveHint =
+            hint && hint !== DocumentType.UNKNOWN
+              ? hint
+              : parsed.documentType !== DocumentType.UNKNOWN
+                ? parsed.documentType
+                : null;
+          const hybridVision = await this.tryVisionModels(fileBuffer, fileName, mimeType, effectiveHint);
+          if (hybridVision.result && hybridVision.result.fields.length > 0) {
+            return {
+              ...hybridVision.result,
+              pageCount: documentText.pageCount,
+              textCharacters: documentText.detail.characters,
+            };
+          }
+          const hybridOcr = await this.tryOcr(fileBuffer, fileName, mimeType, effectiveHint);
+          if (hybridOcr && !hybridOcr.needsOcr && hybridOcr.fields.length > 0) {
+            return {
+              ...hybridOcr,
+              pageCount: documentText.pageCount,
+              textCharacters: hybridOcr.textCharacters,
+            };
+          }
+        }
+      }
+
       return { ...parsed, pageCount: documentText.pageCount, textCharacters: documentText.detail.characters };
     }
 
-    const vision = await this.tryVisionModels(fileBuffer, fileName, mimeType, hint);
-    if (vision) {
-      return { ...vision, pageCount: documentText.pageCount, textCharacters: documentText.detail.characters };
+    const vision = await this.tryVisionModels(
+      fileBuffer,
+      fileName,
+      mimeType,
+      hint,
+      documentText.detail.encrypted,
+    );
+    if (vision.result && !vision.result.needsOcr) {
+      return {
+        ...vision.result,
+        pageCount: documentText.pageCount,
+        textCharacters: documentText.detail.characters,
+      };
     }
 
-    // A model endpoint is optional; a local OCR run is not. This is the path a
-    // photographed receipt takes on a machine with no model registered.
     const ocr = await this.tryOcr(fileBuffer, fileName, mimeType, hint);
-    if (ocr) {
+    if (ocr && !ocr.needsOcr) {
       return { ...ocr, pageCount: documentText.pageCount, textCharacters: ocr.textCharacters };
+    }
+
+    // If a vision model classified the document but extracted 0 figures and local
+    // OCR could not improve on it, preserve the vision classification and reason.
+    if (vision.result) {
+      return {
+        ...vision.result,
+        pageCount: documentText.pageCount,
+        textCharacters: documentText.detail.characters,
+      };
+    }
+
+    const diagnosticReason = this.buildFailureReason({
+      fileBuffer,
+      mimeType,
+      documentTextReason: documentText.reason,
+      encrypted: documentText.detail.encrypted,
+      visionFailures: vision.failures,
+      visionSkipped: vision.skippedDiagnostics,
+      ocrResult: ocr,
+    });
+
+    if (ocr && vision.failures.length === 0 && vision.skippedDiagnostics.length === 0) {
+      return {
+        ...ocr,
+        reason: diagnosticReason,
+        pageCount: documentText.pageCount,
+        textCharacters: ocr.textCharacters,
+      };
     }
 
     return {
       documentType: DocumentType.UNKNOWN,
       confidence: 0,
       extractedSnippet: '',
-      modelUsed: 'none',
+      modelUsed: ocr?.modelUsed ?? 'none',
       fields: [],
       source: 'NONE',
       pageCount: documentText.pageCount,
       needsOcr: true,
-      reason:
-        documentText.reason ??
-        'This document could not be read. Configure an OCR engine or a vision model, or enter the figures manually.',
+      reason: diagnosticReason,
       textCharacters: documentText.detail.characters,
       rejectedFields: [],
     };
+  }
+
+  private buildFailureReason(params: {
+    readonly fileBuffer: Buffer;
+    readonly mimeType: string;
+    readonly documentTextReason: string | null;
+    readonly encrypted: boolean;
+    readonly visionFailures: readonly string[];
+    readonly visionSkipped: readonly string[];
+    readonly ocrResult: Omit<ReceiptAiExtractionResult, 'pageCount'> | null;
+  }): string {
+    if (params.visionFailures.length > 0) {
+      return `Assigned vision model failed (${params.visionFailures.join('; ')}). Check the model in Admin Console, verify it is loaded, or enter figures manually.`;
+    }
+
+    if (params.visionSkipped.length > 0) {
+      return params.visionSkipped[0];
+    }
+
+    if (params.mimeType === 'application/pdf' && params.encrypted && params.documentTextReason) {
+      return params.documentTextReason;
+    }
+
+    if (params.mimeType === 'application/pdf' && !params.ocrResult) {
+      const inspection = inspectPdfImages(params.fileBuffer);
+      if (inspection.unsupportedFilters.length > 0) {
+        return `This scanned PDF uses ${inspection.unsupportedFilters.join('/')} image compression that local OCR cannot decode directly. Upload a PNG/JPEG photo, re-save as a standard PDF, or assign a cloud vision model (Claude, OpenAI, or Gemini).`;
+      }
+    }
+
+    if (params.ocrResult?.reason) {
+      return params.ocrResult.reason;
+    }
+
+    return (
+      params.documentTextReason ??
+      'This document could not be read. Configure an OCR engine or a vision model, or enter the figures manually.'
+    );
   }
 
   private async loadCallableModels(): Promise<readonly CallableModel[]> {
@@ -155,6 +279,11 @@ export class ReceiptAiVisionService {
   /**
    * Resolves and executes routed HTTP models across dedicated `document.extract.*`
    * tasks and the `document.ocr.receipt_scan` fallback, deduplicating model IDs.
+   *
+   * When primary route(s) have no eligible HTTP model (e.g. built-in OCR on
+   * `receipt_scan` or a VISION-only model on `receipt_scan` during TEXT fallback),
+   * checks remaining `document.extract.*` routes unless rollout explicitly blocked
+   * the primary route at 0%.
    */
   private async invokeRoutedModels(params: {
     capability: 'VISION' | 'TEXT';
@@ -163,7 +292,8 @@ export class ReceiptAiVisionService {
     preliminaryType?: DocumentType;
     prompt: string;
     images?: readonly AiInferenceImage[];
-  }): Promise<{ model: CallableModel; parsed: VisionExtraction } | null> {
+    document?: AiInferenceDocument;
+  }): Promise<RoutedModelOutcome> {
     let routes: readonly ModelRouteDto[];
     let models: readonly CallableModel[];
     try {
@@ -173,47 +303,103 @@ export class ReceiptAiVisionService {
       ]);
     } catch (error) {
       this.logger.warn(`Could not resolve the ${params.capability} model chain: ${error}`);
-      return null;
+      return { match: null, failures: [], skippedDiagnostics: [] };
     }
 
-    const tasks = selectDocumentRouteTasks(params.hint, params.preliminaryType);
+    const primaryTasks = selectDocumentRouteTasks(params.hint, params.preliminaryType);
     const routesByTask = new Map(routes.map((candidate) => [candidate.taskName, candidate]));
     const triedModelIds = new Set<string>();
     const failures: string[] = [];
+    const skippedDiagnostics: string[] = [];
 
-    for (const taskName of tasks) {
-      const route = routesByTask.get(taskName) ?? null;
-      const chain = resolveExecutionChain(route, models, params.capability, `${taskName}:${params.fileName}`);
-      if (chain.length === 0) continue;
+    const existingPrimaryRoutes = primaryTasks
+      .map((t) => routesByTask.get(t))
+      .filter((r): r is ModelRouteDto => Boolean(r));
+    const blockedByRollout =
+      existingPrimaryRoutes.length > 0 &&
+      existingPrimaryRoutes.every(
+        (r) => !shouldRouteByRollout(r.activeRolloutPercentage, `${r.taskName}:${params.fileName}`),
+      );
 
-      const timeoutMs = resolveRouteTimeoutMs(route?.timeoutMs);
-      for (const model of chain) {
-        if (triedModelIds.has(model.id)) continue;
-        triedModelIds.add(model.id);
+    const runTasks = async (
+      tasks: readonly string[],
+      collectDiagnostics: boolean,
+    ): Promise<{ model: CallableModel; parsed: VisionExtraction } | null> => {
+      for (const taskName of tasks) {
+        const route = routesByTask.get(taskName) ?? null;
+        if (!route) continue;
 
-        try {
-          const content = await this.modelInvoker({
-            model,
-            prompt: params.prompt,
-            ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
-            timeoutMs,
-            jsonSchema: VISION_EXTRACTION_JSON_SCHEMA,
-          });
-          if (!content) {
-            failures.push(`${model.displayName}: no answer`);
-            continue;
+        const seed = `${taskName}:${params.fileName}`;
+        let chain = resolveExecutionChain(route, models, params.capability, seed);
+
+        if (params.document && (!params.images || params.images.length === 0)) {
+          const cloudOnly = chain.filter((m) => m.providerType !== 'LOCAL');
+          if (chain.length > 0 && cloudOnly.length === 0 && collectDiagnostics) {
+            const names = chain.map((m) => m.displayName).join(', ');
+            skippedDiagnostics.push(
+              `Local vision model (${names}) needs page images and cannot read this PDF directly because no standard page image could be extracted. Re-save the PDF, upload a PNG/JPEG screenshot, or assign a cloud vision model.`,
+            );
           }
-
-          const parsed = parseVisionExtraction(content);
-          if (!parsed) {
-            failures.push(`${model.displayName}: unreadable answer`);
-            continue;
-          }
-
-          return { model, parsed };
-        } catch (error) {
-          failures.push(`${model.displayName}: ${error instanceof Error ? error.message : String(error)}`);
+          chain = cloudOnly;
         }
+
+        if (chain.length === 0) {
+          if (collectDiagnostics) {
+            skippedDiagnostics.push(
+              ...diagnoseSkippedRouteModels(route, models, params.capability, seed),
+            );
+          }
+          continue;
+        }
+
+        const timeoutMs = resolveRouteTimeoutMs(route.timeoutMs);
+        for (const model of chain) {
+          if (triedModelIds.has(model.id)) continue;
+          triedModelIds.add(model.id);
+
+          try {
+            const content = await this.modelInvoker({
+              model,
+              prompt: params.prompt,
+              ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
+              ...(params.document && (!params.images || params.images.length === 0)
+                ? { document: params.document }
+                : {}),
+              timeoutMs,
+              jsonSchema: VISION_EXTRACTION_JSON_SCHEMA,
+            });
+            if (!content) {
+              failures.push(`${model.displayName}: empty response`);
+              continue;
+            }
+
+            const parsed = parseVisionExtraction(content);
+            if (!parsed) {
+              failures.push(`${model.displayName}: response did not contain valid extraction JSON`);
+              continue;
+            }
+
+            return { model, parsed };
+          } catch (error) {
+            failures.push(
+              `${model.displayName}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+      return null;
+    };
+
+    const primaryMatch = await runTasks(primaryTasks, true);
+    if (primaryMatch) {
+      return { match: primaryMatch, failures, skippedDiagnostics };
+    }
+
+    if (!blockedByRollout && triedModelIds.size === 0) {
+      const fallbackTasks = selectFallbackDocumentTasks(primaryTasks);
+      const fallbackMatch = await runTasks(fallbackTasks, false);
+      if (fallbackMatch) {
+        return { match: fallbackMatch, failures, skippedDiagnostics: [] };
       }
     }
 
@@ -222,7 +408,7 @@ export class ReceiptAiVisionService {
         `Every ${params.capability} model failed for ${params.fileName}: ${failures.join('; ')}`,
       );
     }
-    return null;
+    return { match: null, failures, skippedDiagnostics };
   }
 
   private async tryTextModels(
@@ -234,7 +420,7 @@ export class ReceiptAiVisionService {
   ): Promise<Omit<ReceiptAiExtractionResult, 'pageCount' | 'textCharacters'> | null> {
     if (!rawText.trim()) return null;
 
-    const match = await this.invokeRoutedModels({
+    const { match } = await this.invokeRoutedModels({
       capability: 'TEXT',
       fileName,
       hint,
@@ -261,59 +447,62 @@ export class ReceiptAiVisionService {
     };
   }
 
-  /**
-   * Calls the registered vision models in route order until one returns a
-   * usable answer. A model that answers with prose, or with a field the engine
-   * does not know, is a failed attempt — not a stored fact.
-   */
   private async tryVisionModels(
     fileBuffer: Buffer,
     fileName: string,
     mimeType: string,
     hint: DocumentType | null,
-  ): Promise<ReceiptAiExtractionResult | null> {
-    // Vision endpoints accept image MIME types, not raw PDFs.
-    // For scanned PDFs, extract up to MAX_VISION_PAGES rendered page images.
+    encryptedPdf = false,
+  ): Promise<VisionAttemptOutcome> {
     const images = this.resolveVisionImages(fileBuffer, mimeType);
-    if (images.length === 0) return null;
+    const nativePdf: AiInferenceDocument | undefined =
+      images.length === 0 && mimeType === 'application/pdf' && !encryptedPdf
+        ? { data: fileBuffer, mimeType: 'application/pdf', fileName }
+        : undefined;
 
-    const match = await this.invokeRoutedModels({
+    if (images.length === 0 && !nativePdf) {
+      return { result: null, failures: [], skippedDiagnostics: [] };
+    }
+
+    const outcome = await this.invokeRoutedModels({
       capability: 'VISION',
       fileName,
       hint,
       prompt: buildVisionPrompt(fileName, hint),
       images,
+      document: nativePdf,
     });
-    if (!match) return null;
+    if (!outcome.match) {
+      return {
+        result: null,
+        failures: outcome.failures,
+        skippedDiagnostics: outcome.skippedDiagnostics,
+      };
+    }
 
-    const { model, parsed } = match;
+    const { model, parsed } = outcome.match;
     return {
-      documentType: parsed.documentType,
-      confidence: parsed.confidence,
-      extractedSnippet: parsed.extractedSnippet,
-      modelUsed: model.displayName,
-      fields: parsed.fields.map((field) => this.toExtractedField(field)),
-      source: 'VISION',
-      pageCount: 1,
-      needsOcr: parsed.fields.length === 0,
-      reason:
-        parsed.fields.length === 0
-          ? 'The OCR model read this document but found no amount to extract. Check the scan or enter the figures manually.'
-          : null,
-      textCharacters: 0,
-      rejectedFields: parsed.rejectedFields,
+      result: {
+        documentType: parsed.documentType,
+        confidence: parsed.confidence,
+        extractedSnippet: parsed.extractedSnippet,
+        modelUsed: model.displayName,
+        fields: parsed.fields.map((field) => this.toExtractedField(field)),
+        source: 'VISION',
+        pageCount: 1,
+        needsOcr: parsed.fields.length === 0,
+        reason:
+          parsed.fields.length === 0
+            ? `Model "${model.displayName}" read this document as ${parsed.documentType.replace(/_/g, ' ')} but found no extractable amount. Check the scan or enter the figures manually.`
+            : null,
+        textCharacters: 0,
+        rejectedFields: parsed.rejectedFields,
+      },
+      failures: outcome.failures,
+      skippedDiagnostics: outcome.skippedDiagnostics,
     };
   }
 
-  /**
-   * Reads pixels with the configured local OCR engine.
-   *
-   * Returns `null` when this is not an image, or when the engine is absent or
-   * broken — the caller then reports the document as unreadable with the reason
-   * the engine gave. A successful read goes through the same deterministic
-   * parser as a PDF text layer, falling back to a routed TEXT model when the
-   * layout yields no fields or remains UNKNOWN.
-   */
   private async tryOcr(
     fileBuffer: Buffer,
     fileName: string,
@@ -331,7 +520,6 @@ export class ReceiptAiVisionService {
       const result = await this.ocrEngine.recognize(page.data, page.mimeType);
 
       if (result.status === 'NOT_CONFIGURED') {
-        // The operator has to fix this, and the message has to say what to set.
         return this.unreadable(
           `${result.reason ?? 'No OCR engine is configured.'} Alternatively, register a vision model in the admin console.`,
           result.engine,
@@ -349,15 +537,12 @@ export class ReceiptAiVisionService {
       }
 
       if (result.status === 'FAILED') {
-        // The engine's own message is Leptonica's ("Corrupt JPEG data…"), which
-        // is for the log, not for the person holding the receipt.
         sawFailure = true;
         this.logger.warn(`Local OCR failed for ${fileName}: ${result.reason}`);
       }
     }
 
     if (texts.length === 0) {
-      // A blank page and a broken file need different advice.
       return this.unreadable(
         sawFailure
           ? 'The OCR engine could not read this file. The scan may be damaged, or too small or blurry to recognise. Try a sharper photo or enter the figures manually.'
@@ -366,8 +551,6 @@ export class ReceiptAiVisionService {
       );
     }
 
-    // Pages are joined with a newline: the parser reads line by line, and a
-    // figure that continues the previous page would otherwise merge into it.
     const text = texts.join('\n');
     const parsed = this.extractLocally(text, fileName, 'OCR');
     if (parsed.fields.length === 0 || parsed.documentType === DocumentType.UNKNOWN) {
@@ -379,14 +562,6 @@ export class ReceiptAiVisionService {
     return { ...parsed, textCharacters: text.length, rejectedFields: [] };
   }
 
-  /**
-   * The images OCR should look at, for either kind of upload.
-   *
-   * An image is one page. A PDF has no pixels of its own unless it is a scan, in
-   * which case each page carries one image XObject — that is what this pulls
-   * out. A vector PDF with a text layer never reaches here, and a vector PDF
-   * without one yields nothing, which the caller reports honestly.
-   */
   private pageImagesFor(fileBuffer: Buffer, mimeType: string): PdfPageImage[] {
     if (mimeType.startsWith('image/')) {
       return [{ pageIndex: 0, mimeType: mimeType as 'image/jpeg' | 'image/png', data: fileBuffer, width: 0, height: 0 }];
@@ -403,7 +578,6 @@ export class ReceiptAiVisionService {
     return [];
   }
 
-  /** A stored-but-unread document, with the reason the reader gave. */
   private unreadable(reason: string | null, engine: string): Omit<ReceiptAiExtractionResult, 'pageCount'> {
     return {
       documentType: DocumentType.UNKNOWN,
@@ -431,7 +605,6 @@ export class ReceiptAiVisionService {
     return [];
   }
 
-  /** Attaches the fact category the engine expects to a model-provided field. */
   private toExtractedField(field: VisionField): ExtractedField {
     const categoryByField: Record<string, FactCategory> = {
       grossSalary: FactCategory.EMPLOYMENT_INCOME,
@@ -469,10 +642,6 @@ export class ReceiptAiVisionService {
     };
   }
 
-  /**
-   * Deterministic engine for Luxembourg receipts, crèche invoices, and tax
-   * certificates. Runs over the text layer of a PDF or the body of a text file.
-   */
   private extractLocally(
     rawText: string,
     fileName: string,

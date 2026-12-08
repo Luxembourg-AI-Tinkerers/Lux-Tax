@@ -9,10 +9,18 @@ export interface AiInferenceImage {
   readonly mimeType: string;
 }
 
+export interface AiInferenceDocument {
+  readonly data: Buffer;
+  readonly mimeType: 'application/pdf';
+  readonly fileName: string;
+}
+
 export interface AiInferenceRequest {
   readonly model: CallableModel;
   readonly prompt: string;
   readonly images?: readonly AiInferenceImage[];
+  /** Native PDF payload used for cloud models when no page image could be extracted. */
+  readonly document?: AiInferenceDocument;
   readonly timeoutMs: number;
   readonly jsonSchema?: unknown;
 }
@@ -36,6 +44,38 @@ function assertNoRedirect(response: Response): void {
     throw new Error(
       `Model endpoint responded with a redirect (HTTP ${response.status} to ${location}); redirects are refused.`,
     );
+  }
+}
+
+async function readSafeHttpErrorDetail(response: Response): Promise<string> {
+  try {
+    const raw = await response.text();
+    if (!raw.trim()) return `HTTP ${response.status}`;
+    let detail = raw;
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: string | { message?: unknown };
+        message?: unknown;
+      };
+      if (typeof parsed?.error === 'string') {
+        detail = parsed.error;
+      } else if (typeof parsed?.error?.message === 'string') {
+        detail = parsed.error.message;
+      } else if (typeof parsed?.message === 'string') {
+        detail = parsed.message;
+      }
+    } catch {
+      // Plain-text error body.
+    }
+    const sanitized = detail
+      .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+      .replace(/sk-[A-Za-z0-9_-]{8,}/gi, '[redacted]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+    return sanitized ? `HTTP ${response.status}: ${sanitized}` : `HTTP ${response.status}`;
+  } catch {
+    return `HTTP ${response.status}`;
   }
 }
 
@@ -68,15 +108,32 @@ async function invokeAnthropic(
       : {}),
   };
 
+  const imageBlocks = (request.images ?? []).map((img) => ({
+    type: 'image' as const,
+    source: {
+      type: 'base64' as const,
+      media_type: img.mimeType,
+      data: img.data.toString('base64'),
+    },
+  }));
+
+  const documentBlocks =
+    imageBlocks.length === 0 && request.document
+      ? [
+          {
+            type: 'document' as const,
+            source: {
+              type: 'base64' as const,
+              media_type: request.document.mimeType,
+              data: request.document.data.toString('base64'),
+            },
+          },
+        ]
+      : [];
+
   const content = [
-    ...(request.images ?? []).map((img) => ({
-      type: 'image' as const,
-      source: {
-        type: 'base64' as const,
-        media_type: img.mimeType,
-        data: img.data.toString('base64'),
-      },
-    })),
+    ...imageBlocks,
+    ...documentBlocks,
     { type: 'text' as const, text: request.prompt },
   ];
 
@@ -95,7 +152,7 @@ async function invokeAnthropic(
 
   assertNoRedirect(response);
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+    throw new Error(await readSafeHttpErrorDetail(response));
   }
 
   const json = (await response.json()) as {
@@ -118,18 +175,36 @@ async function invokeOpenAiCompatible(
   };
 
   const images = request.images ?? [];
-  const messageContent =
-    images.length > 0
-      ? [
-          { type: 'text' as const, text: request.prompt },
-          ...images.map((img) => ({
-            type: 'image_url' as const,
-            image_url: {
-              url: `data:${img.mimeType};base64,${img.data.toString('base64')}`,
-            },
-          })),
-        ]
-      : request.prompt;
+  let messageContent: unknown;
+  if (images.length > 0) {
+    messageContent = [
+      { type: 'text' as const, text: request.prompt },
+      ...images.map((img) => ({
+        type: 'image_url' as const,
+        image_url: {
+          url: `data:${img.mimeType};base64,${img.data.toString('base64')}`,
+        },
+      })),
+    ];
+  } else if (request.document) {
+    if (request.model.providerType === 'LOCAL') {
+      throw new Error(
+        'Local OpenAI-compatible endpoints require page images and do not accept raw PDF payloads.',
+      );
+    }
+    messageContent = [
+      { type: 'text' as const, text: request.prompt },
+      {
+        type: 'file' as const,
+        file: {
+          filename: request.document.fileName,
+          file_data: `data:${request.document.mimeType};base64,${request.document.data.toString('base64')}`,
+        },
+      },
+    ];
+  } else {
+    messageContent = request.prompt;
+  }
 
   const basePayload = {
     model: request.model.modelIdentifier,
@@ -152,7 +227,7 @@ async function invokeOpenAiCompatible(
     redirect: 'manual',
   });
 
-  if (response.status === 400) {
+  if (response.status === 400 || response.status === 422) {
     response = await fetcher(chatUrl, {
       method: 'POST',
       headers,
@@ -164,7 +239,7 @@ async function invokeOpenAiCompatible(
 
   assertNoRedirect(response);
   if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+    throw new Error(await readSafeHttpErrorDetail(response));
   }
 
   const json = (await response.json()) as {

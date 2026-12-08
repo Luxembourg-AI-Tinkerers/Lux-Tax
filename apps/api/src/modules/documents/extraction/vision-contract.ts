@@ -3,14 +3,8 @@ import { DocumentType } from '@luxtax/contracts';
 import type { ModelDefinitionDto, ModelRouteDto } from '@luxtax/contracts';
 
 /**
- * The contract between this application and whatever vision model an
+ * The contract between this application and whatever vision/text model an
  * administrator registers.
- *
- * Two failures made this necessary. A model that answers with prose instead of
- * JSON used to throw and silently fall back to the local parser; a model that
- * answered with a field name the engine does not know created a fact that no
- * calculation would ever read. Both are now decided here, in pure functions,
- * before anything reaches the database.
  */
 
 /** Fields an extracted fact may carry. Anything else is dropped and reported. */
@@ -43,6 +37,68 @@ export const EXTRACTION_FIELD_NAMES: readonly string[] = [
 
 const FIELD_NAMES = new Set(EXTRACTION_FIELD_NAMES);
 
+/** Normalized snake_case / lowercase / French aliases accepted into canonical engine keys. */
+const FIELD_NAME_ALIASES: Readonly<Record<string, string>> = {
+  grosssalary: 'grossSalary',
+  gross_salary: 'grossSalary',
+  remuneration_brute: 'grossSalary',
+  revenu_brut: 'grossSalary',
+  salaire_brut: 'grossSalary',
+  socialsecurity: 'socialSecurity',
+  social_security: 'socialSecurity',
+  cotisations_sociales: 'socialSecurity',
+  withholdingtax: 'withholdingTax',
+  withholding_tax: 'withholdingTax',
+  impot_retenu: 'withholdingTax',
+  retenue_impot: 'withholdingTax',
+  fraisobtention: 'fraisObtention',
+  frais_obtention: 'fraisObtention',
+  grosspension: 'grossPension',
+  gross_pension: 'grossPension',
+  capitalincome: 'capitalIncome',
+  capital_income: 'capitalIncome',
+  qualifyingdividend: 'qualifyingDividend',
+  qualifying_dividend: 'qualifyingDividend',
+  rentalgross: 'rentalGross',
+  rental_gross: 'rentalGross',
+  rentalcharges: 'rentalCharges',
+  rental_charges: 'rentalCharges',
+  foreignincome: 'foreignIncome',
+  foreign_income: 'foreignIncome',
+  freelancerevenue: 'freelanceRevenue',
+  freelance_revenue: 'freelanceRevenue',
+  businessexpense: 'businessExpense',
+  business_expense: 'businessExpense',
+  trainingcourseexpense: 'trainingCourseExpense',
+  training_course_expense: 'trainingCourseExpense',
+  workrelatedexpense: 'workRelatedExpense',
+  work_related_expense: 'workRelatedExpense',
+  medicalexpense: 'medicalExpense',
+  medical_expense: 'medicalExpense',
+  childcareexpense: 'childcareExpense',
+  childcare_expense: 'childcareExpense',
+  childcare_cost: 'childcareExpense',
+  creche_expense: 'childcareExpense',
+  frais_de_garde: 'childcareExpense',
+  participation_parentale: 'childcareExpense',
+  domesticserviceexpense: 'domesticServiceExpense',
+  domestic_service_expense: 'domesticServiceExpense',
+  donationamount: 'donationAmount',
+  donation_amount: 'donationAmount',
+  insurancepremium: 'insurancePremium',
+  insurance_premium: 'insurancePremium',
+  pensionsavings111bis: 'pensionSavings111bis',
+  pension_savings_111bis: 'pensionSavings111bis',
+  savingshousing: 'savingsHousing',
+  savings_housing: 'savingsHousing',
+  lrcp: 'lrcp',
+  mortgageinterest: 'mortgageInterest',
+  mortgage_interest: 'mortgageInterest',
+  interets_debiteurs: 'mortgageInterest',
+  invoiceexpense: 'invoiceExpense',
+  invoice_expense: 'invoiceExpense',
+};
+
 /** The document types a model may answer with; anything else becomes UNKNOWN. */
 const DOCUMENT_TYPES = new Set(Object.values(DocumentType).map((value) => String(value)));
 
@@ -64,6 +120,18 @@ export interface VisionExtraction {
 
 const MAX_TEXT_PROMPT_CHARS = 16_000;
 
+function canonicalizeFieldName(rawName: string): string | null {
+  const trimmed = rawName.trim();
+  if (!trimmed) return null;
+  if (FIELD_NAMES.has(trimmed)) return trimmed;
+  const normalizedKey = trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return FIELD_NAME_ALIASES[normalizedKey] ?? null;
+}
+
 function buildExtractionPromptLines(subjectLine: string, hint: DocumentType | null): string[] {
   const hintLine =
     hint && hint !== DocumentType.UNKNOWN
@@ -79,6 +147,8 @@ function buildExtractionPromptLines(subjectLine: string, hint: DocumentType | nu
     '- If a figure is not visible, omit that field. Never guess.',
     '- One field per amount. Use the printed amount, not a rate or a year.',
     '- Amounts in EUR; use "." as the decimal separator and no thousands separators.',
+    '- Luxembourg "Certificat de revenus", "Certificat de salaire", "Certificat de rémunération" and "Modèle 160" are SALARY_CERTIFICATE.',
+    '- Luxembourg "Crèche", "Chèque-Service Accueil (CSA)", "Maison Relais", "Foyer de jour" and "Frais de garde" tax statements are CHILDCARE_INVOICE (extract the parent-paid contribution, not the state subsidy).',
     '',
     `Classify the document as exactly one of: ${[...DOCUMENT_TYPES].join(', ')}.`,
     `Name each amount with exactly one of: ${EXTRACTION_FIELD_NAMES.join(', ')}.`,
@@ -89,19 +159,10 @@ function buildExtractionPromptLines(subjectLine: string, hint: DocumentType | nu
   ];
 }
 
-/**
- * The prompt. It pins the JSON shape and the field vocabulary, and it forbids
- * the two habits that damage a tax return: inventing a figure and rounding a
- * printed one.
- */
 export function buildVisionPrompt(fileName: string, hint: DocumentType | null): string {
   return buildExtractionPromptLines(`Analyse the attached document "${fileName}".`, hint).join('\n');
 }
 
-/**
- * Text-only extraction prompt sharing the exact vocabulary, rules, and strict
- * JSON schema as vision extraction, capped at 16,000 characters of input text.
- */
 export function buildTextExtractionPrompt(
   rawText: string,
   fileName: string,
@@ -118,11 +179,6 @@ export function buildTextExtractionPrompt(
 
 /**
  * Normalises a printed amount to `1234.56`.
- *
- * Both European and English conventions arrive in practice (`1.234,56` from a
- * Luxembourg bank, `1,234.56` from an international one). The rule: the
- * right-most separator is the decimal one when it is followed by one or two
- * digits; everything else is grouping.
  */
 export function normalizeAmount(raw: unknown): string | null {
   if (typeof raw === 'number') {
@@ -149,12 +205,9 @@ export function normalizeAmount(raw: unknown): string | null {
 
   const value = Number(normalised);
   if (!Number.isFinite(value)) return null;
-  // A negative fact is a credit in this domain, not an amount the engine can
-  // use; the sign is dropped rather than creating a deduction that increases tax.
   return Math.abs(value).toFixed(2);
 }
 
-/** Clamps a model's self-reported confidence to a usable number. */
 function confidenceOf(raw: unknown, fallback: number): number {
   const value = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(value)) return fallback;
@@ -169,10 +222,6 @@ function snippetOf(raw: unknown, fallback: string): string {
 
 /**
  * Validates and normalises one model answer.
- *
- * Returns `null` when the payload is not a usable extraction at all — that is
- * the signal to try the next model in the chain rather than to store a
- * half-parsed answer.
  */
 export function parseVisionExtraction(content: string): VisionExtraction | null {
   const json = extractJsonObject(content);
@@ -188,9 +237,10 @@ export function parseVisionExtraction(content: string): VisionExtraction | null 
   for (const entry of rawFields) {
     if (typeof entry !== 'object' || entry === null) continue;
     const candidate = entry as Record<string, unknown>;
-    const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
-    if (!FIELD_NAMES.has(name)) {
-      if (name) rejectedFields.push(name);
+    const rawName = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+    const name = canonicalizeFieldName(rawName);
+    if (!name) {
+      if (rawName) rejectedFields.push(rawName);
       continue;
     }
 
@@ -208,8 +258,6 @@ export function parseVisionExtraction(content: string): VisionExtraction | null 
       snippet: snippetOf(candidate.snippet, ''),
     };
 
-    // Two entries for one field would double-count in the engine: keep the one
-    // the model was most sure about.
     const existing = byName.get(name);
     if (!existing || existing.confidence < field.confidence) byName.set(name, field);
   }
@@ -226,18 +274,98 @@ export function parseVisionExtraction(content: string): VisionExtraction | null 
   };
 }
 
-/** Finds the first JSON object in a reply, tolerating a code fence or preamble. */
-function extractJsonObject(content: string): Record<string, unknown> | null {
-  const start = content.indexOf('{');
-  const end = content.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-
+function tryParseObject(raw: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(content.slice(start, end + 1));
-    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Extracts balanced JSON object substrings from text while respecting quoted strings.
+ */
+function findBalancedJsonObjects(text: string): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] !== '{') {
+      i += 1;
+      continue;
+    }
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+
+    if (end > i) {
+      const candidate = tryParseObject(text.slice(i, end + 1));
+      if (candidate) {
+        found.push(candidate);
+        i = end + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  return found;
+}
+
+/**
+ * Finds the extraction JSON object in a reply, stripping `<think>...</think>`
+ * blocks and tolerating code fences or prose containing braces.
+ */
+function extractJsonObject(content: string): Record<string, unknown> | null {
+  const stripped = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!stripped) return null;
+
+  const direct = tryParseObject(stripped);
+  if (direct) return direct;
+
+  const fencePattern = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fencePattern.exec(stripped)) !== null) {
+    const inside = tryParseObject(fenceMatch[1].trim());
+    if (inside) return inside;
+  }
+
+  const objects = findBalancedJsonObjects(stripped);
+  for (let idx = objects.length - 1; idx >= 0; idx -= 1) {
+    const obj = objects[idx];
+    if ('documentType' in obj || 'fields' in obj) return obj;
+  }
+  return objects[objects.length - 1] ?? null;
 }
 
 /** Sensitivity ordering of the data classes a route may carry. */
@@ -248,14 +376,6 @@ const DATA_CLASS_RANK: Record<string, number> = {
   CUSTOMER_DOCUMENT: 3,
 };
 
-/**
- * True when a model is cleared to see the data class a route declares.
- *
- * The policy was previously validated only when a route was registered, so a
- * public model could be pointed at a task whose route declared customer
- * documents. Unknown values fail closed: a typo must not widen what a third
- * party is allowed to read.
- */
 export function modelMaySeeDataClass(model: ModelDefinitionDto, routeMaxDataClass: string): boolean {
   const required = DATA_CLASS_RANK[routeMaxDataClass];
   const permitted = DATA_CLASS_RANK[model.permittedDataClass];
@@ -270,6 +390,14 @@ export type DocumentRouteTask =
   | 'document.extract.business_expense'
   | 'document.ocr.receipt_scan';
 
+export const ALL_DOCUMENT_ROUTE_TASKS: readonly DocumentRouteTask[] = [
+  'document.ocr.receipt_scan',
+  'document.extract.salary_certificate',
+  'document.extract.mortgage_certificate',
+  'document.extract.freelance_invoice',
+  'document.extract.business_expense',
+];
+
 const DOCUMENT_ROUTE_BY_TYPE: Partial<Record<DocumentType, DocumentRouteTask>> = {
   [DocumentType.SALARY_CERTIFICATE]: 'document.extract.salary_certificate',
   [DocumentType.MORTGAGE_CERTIFICATE]: 'document.extract.mortgage_certificate',
@@ -278,10 +406,7 @@ const DOCUMENT_ROUTE_BY_TYPE: Partial<Record<DocumentType, DocumentRouteTask>> =
 };
 
 /**
- * Selects the ordered route task names to try for a document.
- * Dedicated `document.extract.*` routes run first when a specific type is
- * known (explicit non-UNKNOWN hint, or preliminary parser classification),
- * followed by `document.ocr.receipt_scan` as the fallback route.
+ * Selects the ordered primary route task names to try for a document.
  */
 export function selectDocumentRouteTasks(
   hint: DocumentType | null,
@@ -293,8 +418,18 @@ export function selectDocumentRouteTasks(
 }
 
 /**
- * Deterministic rollout gate using SHA-256 bucketing on `seed`.
+ * Returns remaining document extraction routes not already listed in `primaryTasks`,
+ * used when the primary route(s) have no eligible HTTP model for the required capability
+ * (for example, dual-model setups where `document.ocr.receipt_scan` is VISION-only and
+ * `document.extract.salary_certificate` holds the active TEXT model).
  */
+export function selectFallbackDocumentTasks(
+  primaryTasks: readonly DocumentRouteTask[],
+): readonly DocumentRouteTask[] {
+  const seen = new Set(primaryTasks);
+  return ALL_DOCUMENT_ROUTE_TASKS.filter((task) => !seen.has(task));
+}
+
 export function shouldRouteByRollout(rolloutPercentage: number, seed: string): boolean {
   if (!Number.isFinite(rolloutPercentage) || rolloutPercentage <= 0) return false;
   if (rolloutPercentage >= 100) return true;
@@ -303,11 +438,6 @@ export function shouldRouteByRollout(rolloutPercentage: number, seed: string): b
   return bucket < rolloutPercentage;
 }
 
-/**
- * Resolves the ordered, deduplicated HTTP model execution chain for a route and
- * required capability (`VISION` or `TEXT`), enforcing rollout gate, status,
- * endpoint presence, and data-class fence (M3).
- */
 export function resolveExecutionChain<T extends ModelDefinitionDto>(
   route: ModelRouteDto | null,
   models: readonly T[],
@@ -342,14 +472,55 @@ export function resolveExecutionChain<T extends ModelDefinitionDto>(
 }
 
 /**
- * The models to try, in order: the route's primary, then its fallbacks.
- *
- * A model is eligible only when it can actually be called — active, vision
- * capable, with an endpoint, and cleared for the route's data class. A route
- * pointing at an uncallable model must not stop the chain: the next candidate
- * wins, and an empty chain means "no OCR configured", which is a statement the
- * user is shown rather than an error.
+ * Explains why configured HTTP model(s) on a route were skipped for a capability,
+ * so the user sees actionable diagnostics instead of "no OCR model configured".
  */
+export function diagnoseSkippedRouteModels(
+  route: ModelRouteDto | null,
+  models: readonly ModelDefinitionDto[],
+  capability: 'VISION' | 'TEXT',
+  rolloutSeed?: string,
+): string[] {
+  if (!route) return [];
+  if (!shouldRouteByRollout(route.activeRolloutPercentage, rolloutSeed ?? route.taskName)) {
+    return [
+      `Route "${route.taskName}" rollout is ${route.activeRolloutPercentage}% (skipped by rollout policy).`,
+    ];
+  }
+
+  const byId = new Map(models.map((m) => [m.id, m]));
+  const ids = [route.primaryModelId, ...(route.fallbackModelIds ?? [])];
+  const reasons: string[] = [];
+  const seen = new Set<string>();
+
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const model = byId.get(id);
+    if (!model || !model.endpointUrl?.trim()) continue;
+
+    if (model.status !== 'ACTIVE') {
+      reasons.push(
+        `Model "${model.displayName}" on "${route.taskName}" has status ${model.status} (must be ACTIVE).`,
+      );
+      continue;
+    }
+    if (!model.capabilities.includes(capability)) {
+      reasons.push(
+        `Model "${model.displayName}" is assigned to "${route.taskName}" but lacks the ${capability} capability — enable ${capability} on the model or assign a ${capability}-capable model in Admin Console.`,
+      );
+      continue;
+    }
+    if (!modelMaySeeDataClass(model, route.maxDataClass)) {
+      reasons.push(
+        `Model "${model.displayName}" (${model.permittedDataClass}) is not permitted to process ${route.maxDataClass} data on "${route.taskName}".`,
+      );
+    }
+  }
+
+  return reasons;
+}
+
 export function resolveVisionChain(
   route: ModelRouteDto | null,
   models: readonly ModelDefinitionDto[],
@@ -357,11 +528,6 @@ export function resolveVisionChain(
   return resolveExecutionChain(route, models, 'VISION');
 }
 
-/**
- * Normalizes an OpenAI-compatible base URL (such as LM Studio's
- * `http://127.0.0.1:1234/v1`) to its `/chat/completions` endpoint while leaving
- * full completion URLs or custom endpoints untouched.
- */
 export function resolveChatCompletionsUrl(endpointUrl: string): string {
   const trimmed = endpointUrl.trim().replace(/\/+$/, '');
   if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
@@ -377,11 +543,6 @@ export function resolveChatCompletionsUrl(endpointUrl: string): string {
   return trimmed;
 }
 
-/**
- * Structured output schema accepted by LM Studio and OpenAI-compatible servers.
- * LM Studio rejects `{ type: 'json_object' }` in favour of `json_schema`, and
- * grammar-constrained sampling yields cleaner JSON from 3B–7B local models.
- */
 export const VISION_EXTRACTION_JSON_SCHEMA = {
   type: 'json_schema' as const,
   json_schema: {

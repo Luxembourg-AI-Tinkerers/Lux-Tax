@@ -81,7 +81,7 @@ const FORM100_CASE_LABELS: Record<Form100CaseKey, string> = {
 };
 
 const VISION_HINT_PATTERN =
-  /(?:^|[-_/:])(vl|vision|gpt-4o|gpt-4\.1|claude|gemini|pixtral|llava|minicpm-v|qwen[\d.]*-vl)/i;
+  /(?:^|[-_/:])(vl|vision|gpt-4o|gpt-4\.1|gpt-5|o3|o4|claude|gemini|pixtral|llava|minicpm-v|qwen[\d.]*-vl|gemma[-_]?3|mistral-small-3|ministral|mistral-ocr|internvl|molmo|llama[-_]?4|phi[-_]?4[-_]?multimodal)/i;
 
 const VISION_REQUIRED_TASKS: ReadonlySet<string> = new Set([
   'document.ocr.receipt_scan',
