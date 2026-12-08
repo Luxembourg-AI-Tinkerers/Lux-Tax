@@ -49,7 +49,7 @@ export default function MobileAccountScreen() {
     }
     setInviting(true);
     const res = await mobileApiClient.inviteMember(household.id, {
-      invitedEmail: inviteEmail.trim(),
+      email: inviteEmail.trim(),
       role: inviteRole,
     });
     setInviting(false);
@@ -60,7 +60,7 @@ export default function MobileAccountScreen() {
       setInviteEmail('');
       await loadData();
     } else {
-      Alert.alert('Invitation Failed', res.error?.message || 'Could not send invitation');
+      Alert.alert('Invitation Failed', res.error || 'Could not send invitation');
     }
   };
 

@@ -22,11 +22,25 @@ import {
   TaskSeverity,
   FactCategory,
 } from '@luxtax/contracts';
+import { normalizeQuestionnaireAnswers } from '@luxtax/validation';
 import { FACT_INCLUSION_DOWNGRADE_MESSAGE, factInclusionWarning } from '../lib/fact-inclusion';
 import { findFact } from '../lib/fact-dedup';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { CardGridSkeleton, Skeleton } from './ui/Skeleton';
 import { StatusBadge } from './ui/StatusBadge';
+
+function parseOptionalInt(value: string): number | undefined {
+  if (value.trim() === '') return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+function parseOptionalFloat(value: string): number | undefined {
+  if (value.trim() === '') return undefined;
+  const parsed = Number.parseFloat(value);
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
 
 interface QuestionnaireViewProps {
   workspaceId: string;
@@ -61,7 +75,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   // Progressive disclosure for specialized sections
   const [showSpecialProfile, setShowSpecialProfile] = useState(false);
@@ -85,11 +99,6 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
     patchAnswers({ ...answers, childReliefHistory: list.length > 0 ? list : undefined });
   };
 
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 4500);
-  };
-
   const refresh = async () => {
     setLoading(true);
     const res = await apiClient.getQuestionnaire(workspaceId);
@@ -100,7 +109,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
       setReadiness(null);
       setLoadError(res.error || 'The tax profile questionnaire could not be loaded.');
     } else {
-      const loaded = res.data.answers;
+      const loaded = normalizeQuestionnaireAnswers(res.data.answers) as QuestionnaireAnswersDto;
       setAnswers(loaded);
       setReadiness(res.data.readiness);
       setLoadError('');
@@ -139,9 +148,11 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!answers) return;
+    dismissFeedback();
     setSaving(true);
 
-    const res = await apiClient.saveQuestionnaire(workspaceId, answers);
+    const payload = normalizeQuestionnaireAnswers(answers) as QuestionnaireAnswersDto;
+    const res = await apiClient.saveQuestionnaire(workspaceId, payload);
 
     if (res.error) {
       showFeedback('error', res.error);
@@ -149,8 +160,14 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
       return;
     }
 
+    if (!res.data) {
+      showFeedback('error', 'The server returned an empty response while saving your tax profile.');
+      setSaving(false);
+      return;
+    }
+
     if (res.data) {
-      setAnswers(res.data.answers);
+      setAnswers(normalizeQuestionnaireAnswers(res.data.answers) as QuestionnaireAnswersDto);
       setReadiness(res.data.readiness);
       setIsDirty(false);
 
@@ -297,7 +314,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
 
       {/* Readiness Progress Card */}
       {readiness && (
@@ -444,15 +461,19 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 </label>
                 <select
                   value={answers.spouseResidence ?? ''}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextResidence = (e.target.value || undefined) as
+                      | 'RESIDENT'
+                      | 'NON_RESIDENT'
+                      | undefined;
                     patchAnswers({
                       ...answers,
-                      spouseResidence: (e.target.value || undefined) as
-                        | 'RESIDENT'
-                        | 'NON_RESIDENT'
-                        | undefined,
-                    })
-                  }
+                      spouseResidence: nextResidence,
+                      ...(nextResidence === undefined
+                        ? { mixedCoupleCollectiveRequested: undefined }
+                        : {}),
+                    });
+                  }}
                   className={inputClass}
                 >
                   <option value="">Same country as me</option>
@@ -497,7 +518,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    spouseDeathYear: e.target.value ? parseInt(e.target.value) : undefined,
+                    spouseDeathYear: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -523,7 +544,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                   onChange={(e) =>
                     patchAnswers({
                       ...answers,
-                      divorceOrSeparationYear: e.target.value ? parseInt(e.target.value) : undefined,
+                      divorceOrSeparationYear: parseOptionalInt(e.target.value),
                     })
                   }
                   className={inputClass}
@@ -567,7 +588,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 <label className="inline-flex w-fit cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
-                    checked={answers.hasEmploymentIncome}
+                    checked={Boolean(answers.hasEmploymentIncome)}
                     onChange={(e) =>
                       patchAnswers({ ...answers, hasEmploymentIncome: e.target.checked })
                     }
@@ -651,7 +672,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 <label className="inline-flex w-fit cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
-                    checked={answers.hasPensionIncome}
+                    checked={Boolean(answers.hasPensionIncome)}
                     onChange={(e) =>
                       patchAnswers({ ...answers, hasPensionIncome: e.target.checked })
                     }
@@ -681,11 +702,16 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 <label className="inline-flex w-fit cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
-                    checked={answers.hasPrimaryResidenceMortgage}
+                    checked={Boolean(answers.hasPrimaryResidenceMortgage)}
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
                         hasPrimaryResidenceMortgage: e.target.checked,
+                        ...(e.target.checked &&
+                        !answers.mortgageBeforeDisposition &&
+                        answers.mortgageOccupancyYear === undefined
+                          ? { mortgageOccupancyYear: 2020 }
+                          : {}),
                       })
                     }
                     className={checkboxClass}
@@ -698,41 +724,62 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
               </div>
 
               {answers.hasPrimaryResidenceMortgage && (
-                <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-900/60">
-                  <div>
-                    <span className={fieldLabelClass}>
-                      Year the valeur locative was fixed (not the occupation year):
-                    </span>
+                <div className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <span className={fieldLabelClass}>
+                        Year the valeur locative was fixed (not the occupation year):
+                      </span>
+                      <input
+                        type="number"
+                        value={answers.mortgageOccupancyYear ?? ''}
+                        placeholder="e.g. 2020"
+                        disabled={Boolean(answers.mortgageBeforeDisposition)}
+                        onChange={(e) =>
+                          patchAnswers({
+                            ...answers,
+                            mortgageOccupancyYear: parseOptionalInt(e.target.value),
+                          })
+                        }
+                        className={`${inputClass} disabled:opacity-50`}
+                        min={1950}
+                        max={2030}
+                      />
+                    </div>
+                    <div>
+                      <span className={fieldLabelClass}>
+                        Estimated Annual Interest Paid (€):
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="e.g. 3500"
+                        value={quickMortgage}
+                        onChange={(e) => {
+                          setQuickMortgage(e.target.value);
+                          setIsDirty(true);
+                        }}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-zinc-300">
                     <input
-                      type="number"
-                      value={answers.mortgageOccupancyYear || 2020}
+                      type="checkbox"
+                      checked={Boolean(answers.mortgageBeforeDisposition)}
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          mortgageOccupancyYear: parseInt(e.target.value) || 2020,
+                          mortgageBeforeDisposition: e.target.checked,
+                          mortgageOccupancyYear: e.target.checked
+                            ? undefined
+                            : (answers.mortgageOccupancyYear ?? 2020),
                         })
                       }
-                      className={inputClass}
-                      min={1970}
-                      max={2030}
+                      className={checkboxClass}
                     />
-                  </div>
-                  <div>
-                    <span className={fieldLabelClass}>
-                      Estimated Annual Interest Paid (€):
-                    </span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="e.g. 3500"
-                      value={quickMortgage}
-                      onChange={(e) => {
-                        setQuickMortgage(e.target.value);
-                        setIsDirty(true);
-                      }}
-                      className={inputClass}
-                    />
-                  </div>
+                    <span>Home is still under construction / not yet occupied (no fixation year yet)</span>
+                  </label>
                 </div>
               )}
             </div>
@@ -742,7 +789,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 <label className="inline-flex w-fit cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
-                    checked={answers.hasLifeInsuranceOrPensionPlan}
+                    checked={Boolean(answers.hasLifeInsuranceOrPensionPlan)}
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
@@ -808,7 +855,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 <label className="inline-flex w-fit cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
-                    checked={answers.hasDonations}
+                    checked={Boolean(answers.hasDonations)}
                     onChange={(e) => patchAnswers({ ...answers, hasDonations: e.target.checked })}
                     className={checkboxClass}
                   />
@@ -837,11 +884,11 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
               </label>
               <input
                 type="number"
-                value={answers.childrenCount}
+                value={answers.childrenCount ?? 0}
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    childrenCount: Math.max(0, parseInt(e.target.value) || 0),
+                    childrenCount: Math.max(0, parseOptionalInt(e.target.value) ?? 0),
                   })
                 }
                 className={inputClass}
@@ -861,7 +908,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    primaryAge: e.target.value ? parseInt(e.target.value) : undefined,
+                    primaryAge: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -881,7 +928,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    spouseAge: e.target.value ? parseInt(e.target.value) : undefined,
+                    spouseAge: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -901,7 +948,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    travelUnitsPrimary: e.target.value ? parseInt(e.target.value) : undefined,
+                    travelUnitsPrimary: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -921,7 +968,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    travelUnitsSpouse: e.target.value ? parseInt(e.target.value) : undefined,
+                    travelUnitsSpouse: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -942,7 +989,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    priorYearLosses: e.target.value ? parseFloat(e.target.value) : undefined,
+                    priorYearLosses: parseOptionalFloat(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -979,11 +1026,12 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                   </span>
                   <input
                     type="number"
-                    value={answers.reallocationPercentPrimary ?? 50}
+                    value={answers.reallocationPercentPrimary ?? ''}
+                    placeholder="50"
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        reallocationPercentPrimary: parseFloat(e.target.value) || 50,
+                        reallocationPercentPrimary: parseOptionalFloat(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1066,7 +1114,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    childrenWithModeration: e.target.value ? parseInt(e.target.value) : undefined,
+                    childrenWithModeration: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -1087,7 +1135,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    childAllocations: e.target.value ? parseFloat(e.target.value) : undefined,
+                    childAllocations: parseOptionalFloat(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -1107,9 +1155,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    moderatedChildrenWithoutBenefit: e.target.value
-                      ? parseInt(e.target.value)
-                      : undefined,
+                    moderatedChildrenWithoutBenefit: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -1133,9 +1179,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                 onChange={(e) =>
                   patchAnswers({
                     ...answers,
-                    childrenWithBonification: e.target.value
-                      ? parseInt(e.target.value)
-                      : undefined,
+                    childrenWithBonification: parseOptionalInt(e.target.value),
                   })
                 }
                 className={inputClass}
@@ -1271,9 +1315,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                         placeholder="e.g. 2024"
                         onChange={(e) =>
                           updateChildRelief(index, {
-                            moderationEndYear: e.target.value
-                              ? parseInt(e.target.value)
-                              : undefined,
+                            moderationEndYear: parseOptionalInt(e.target.value),
                           })
                         }
                         className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-base text-zinc-950 focus:border-zinc-950 focus:outline-none sm:text-xs dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
@@ -1289,9 +1331,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                         placeholder="0"
                         onChange={(e) =>
                           updateChildRelief(index, {
-                            bonificationsGranted: e.target.value
-                              ? parseInt(e.target.value)
-                              : undefined,
+                            bonificationsGranted: parseOptionalInt(e.target.value),
                           })
                         }
                         className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-base text-zinc-950 focus:border-zinc-950 focus:outline-none sm:text-xs dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400"
@@ -1398,9 +1438,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        invalidityRatePrimary: e.target.value
-                          ? parseFloat(e.target.value)
-                          : undefined,
+                        invalidityRatePrimary: parseOptionalFloat(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1420,9 +1458,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        savingsHousingSubscriberAge: e.target.value
-                          ? parseInt(e.target.value)
-                          : undefined,
+                        savingsHousingSubscriberAge: parseOptionalInt(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1442,9 +1478,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        art111bisContributors: e.target.value
-                          ? parseInt(e.target.value)
-                          : undefined,
+                        art111bisContributors: parseOptionalInt(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1465,7 +1499,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        youngEmployeePrime: e.target.value ? parseFloat(e.target.value) : undefined,
+                        youngEmployeePrime: parseOptionalFloat(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1504,7 +1538,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        asrdPrimeUnique: e.target.value ? parseFloat(e.target.value) : undefined,
+                        asrdPrimeUnique: parseOptionalFloat(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1523,7 +1557,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        asrdSubscriberAge: e.target.value ? parseInt(e.target.value) : undefined,
+                        asrdSubscriberAge: parseOptionalInt(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1545,7 +1579,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                     onChange={(e) =>
                       patchAnswers({
                         ...answers,
-                        startupInvestment: e.target.value ? parseFloat(e.target.value) : undefined,
+                        startupInvestment: parseOptionalFloat(e.target.value),
                       })
                     }
                     className={inputClass}
@@ -1596,9 +1630,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                         onChange={(e) =>
                           patchAnswers({
                             ...answers,
-                            worldwideIncome: e.target.value
-                              ? parseFloat(e.target.value)
-                              : undefined,
+                            worldwideIncome: parseOptionalFloat(e.target.value),
                           })
                         }
                         className={inputClass}
@@ -1616,9 +1648,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                         onChange={(e) =>
                           patchAnswers({
                             ...answers,
-                            luxembourgProfessionalIncome: e.target.value
-                              ? parseFloat(e.target.value)
-                              : undefined,
+                            luxembourgProfessionalIncome: parseOptionalFloat(e.target.value),
                           })
                         }
                         className={inputClass}
@@ -1676,9 +1706,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          securitiesGrossIncome: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          securitiesGrossIncome: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1714,9 +1742,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          securitiesForeignTax: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          securitiesForeignTax: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1734,9 +1760,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          securitiesRelibiWithheld: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          securitiesRelibiWithheld: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1754,7 +1778,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalGrossRent: e.target.value ? parseFloat(e.target.value) : undefined,
+                          rentalGrossRent: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1772,7 +1796,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalCharges: e.target.value ? parseFloat(e.target.value) : undefined,
+                          rentalCharges: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1790,9 +1814,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalPurchasePrice: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          rentalPurchasePrice: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1809,9 +1831,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalCompletionYear: e.target.value
-                            ? parseInt(e.target.value)
-                            : undefined,
+                          rentalCompletionYear: parseOptionalInt(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1830,9 +1850,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalEnergyRenovationAmount: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          rentalEnergyRenovationAmount: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1850,7 +1868,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          rentalInterest: e.target.value ? parseFloat(e.target.value) : undefined,
+                          rentalInterest: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1924,9 +1942,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          movableGainProceeds: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          movableGainProceeds: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1944,7 +1960,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          movableGainCost: e.target.value ? parseFloat(e.target.value) : undefined,
+                          movableGainCost: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1961,9 +1977,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          movableGainHoldingMonths: e.target.value
-                            ? parseInt(e.target.value)
-                            : undefined,
+                          movableGainHoldingMonths: parseOptionalInt(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -1981,9 +1995,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          movableGainParticipationPercent: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          movableGainParticipationPercent: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2002,9 +2014,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          realEstateGainProceeds: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          realEstateGainProceeds: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2022,9 +2032,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          realEstateGainCost: e.target.value
-                            ? parseFloat(e.target.value)
-                            : undefined,
+                          realEstateGainCost: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2041,9 +2049,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          realEstateGainHoldingYears: e.target.value
-                            ? parseInt(e.target.value)
-                            : undefined,
+                          realEstateGainHoldingYears: parseOptionalInt(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2077,9 +2083,13 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       maxLength={2}
                       value={answers.foreignCountry ?? ''}
                       placeholder="FR / DE / BE"
-                      onChange={(e) =>
-                        patchAnswers({ ...answers, foreignCountry: e.target.value.toUpperCase() })
-                      }
+                      onChange={(e) => {
+                        const normalized = e.target.value.trim().toUpperCase();
+                        patchAnswers({
+                          ...answers,
+                          foreignCountry: normalized ? normalized : undefined,
+                        });
+                      }}
                       className={inputClass}
                     />
                   </div>
@@ -2094,7 +2104,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          foreignAmount: e.target.value ? parseFloat(e.target.value) : undefined,
+                          foreignAmount: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2112,7 +2122,7 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
                       onChange={(e) =>
                         patchAnswers({
                           ...answers,
-                          foreignTax: e.target.value ? parseFloat(e.target.value) : undefined,
+                          foreignTax: parseOptionalFloat(e.target.value),
                         })
                       }
                       className={inputClass}
@@ -2127,8 +2137,13 @@ export function QuestionnaireView({ workspaceId, onProfileUpdated }: Questionnai
 
         {/* Sticky Save Footer Bar (clears mobile bottom dock on < 768px) */}
         <div className="sticky bottom-20 z-20 flex flex-col justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white/95 px-5 py-3.5 shadow-lg backdrop-blur-md sm:flex-row sm:items-center sm:px-6 sm:py-4 md:bottom-4 dark:border-zinc-800 dark:bg-[#161920]/95 dark:shadow-none">
-          <div className="text-xs text-zinc-600 dark:text-zinc-400">
-            {isDirty ? (
+          <div className="min-w-0 flex-1 text-xs text-zinc-600 dark:text-zinc-400">
+            {feedback?.type === 'error' ? (
+              <p className="flex items-start gap-1.5 font-semibold text-rose-700 dark:text-rose-300">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="break-words">{feedback.message}</span>
+              </p>
+            ) : isDirty ? (
               <span className="font-semibold text-amber-800 dark:text-amber-300">
                 You have unsaved questionnaire updates. Save to recalculate readiness.
               </span>

@@ -16,7 +16,12 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { confirmFactSchema, confirmFactsBulkSchema, updateFactSchema } from '@luxtax/validation';
+import {
+  confirmFactSchema,
+  confirmFactsBulkSchema,
+  updateFactSchema,
+  formatZodValidationError,
+} from '@luxtax/validation';
 import { ConfirmedFactDto, ExtractedFactDto, HouseholdRole } from '@luxtax/contracts';
 import { FastifyRequest } from 'fastify';
 
@@ -43,7 +48,7 @@ export class FactsController {
   ): Promise<ConfirmedFactDto> {
     const parseResult = confirmFactSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.factsService.confirmFact(workspaceId, userId, parseResult.data, req.ip);
   }
@@ -65,7 +70,7 @@ export class FactsController {
   ): Promise<{ confirmed: ConfirmedFactDto[]; skipped: Array<{ id: string; reason: string }> }> {
     const parseResult = confirmFactsBulkSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.factsService.confirmFactsBulk(workspaceId, userId, parseResult.data, req.ip);
   }
@@ -81,7 +86,7 @@ export class FactsController {
   ): Promise<ConfirmedFactDto> {
     const parseResult = updateFactSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.factsService.updateFact(workspaceId, factId, userId, parseResult.data, req.ip);
   }

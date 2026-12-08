@@ -19,7 +19,10 @@ import { NotificationDevicesService } from './notification-devices.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { updateNotificationPreferencesSchema } from '@luxtax/validation';
+import {
+  updateNotificationPreferencesSchema,
+  formatZodValidationError,
+} from '@luxtax/validation';
 import {
   NotificationListDto,
   NotificationPreferenceDto,
@@ -102,7 +105,7 @@ export class NotificationsController {
     const parseResult = updateNotificationPreferencesSchema.safeParse(body);
     if (!parseResult.success) {
       throw new BadRequestException(
-        parseResult.error.issues[0]?.message || 'Validation failed',
+        formatZodValidationError(parseResult.error, 'Validation failed'),
       );
     }
 

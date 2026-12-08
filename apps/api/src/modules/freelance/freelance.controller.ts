@@ -15,7 +15,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { updateFreelanceProfileSchema } from '@luxtax/validation';
+import { updateFreelanceProfileSchema, formatZodValidationError } from '@luxtax/validation';
 import {
   FreelanceBusinessProfileDto,
   FreelanceMetricsDto,
@@ -43,7 +43,7 @@ export class FreelanceController {
   ): Promise<FreelanceBusinessProfileDto> {
     const parseResult = updateFreelanceProfileSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.freelanceService.updateProfile(workspaceId, ownerId, parseResult.data);
   }

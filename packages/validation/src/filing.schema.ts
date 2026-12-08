@@ -8,8 +8,12 @@ export const approveReturnSchema = z.object({
 export const importAssessmentSchema = z.object({
   taxYear: z.number().int().min(2020).max(2030),
   bulletinDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Bulletin date must be YYYY-MM-DD'),
-  assessedTaxableIncome: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
-  assessedTaxDue: z.string().regex(/^-?\d+(\.\d{1,2})?$/),
+  assessedTaxableIncome: z
+    .string()
+    .regex(/^-?\d+(\.\d{1,2})?$/, 'Assessed taxable income must be a valid number with up to 2 decimal places'),
+  assessedTaxDue: z
+    .string()
+    .regex(/^-?\d+(\.\d{1,2})?$/, 'Assessed tax due must be a valid number with up to 2 decimal places'),
   notes: z.string().max(1000).optional(),
   // Optional overrides; when omitted the API derives both dates from the
   // bulletin date (objection +3 months, follow-up +30 days).

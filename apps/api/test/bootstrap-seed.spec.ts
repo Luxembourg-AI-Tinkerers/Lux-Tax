@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { questionnaireSchema } from '@luxtax/validation';
 import {
   bootstrapSeedSchema,
   executeBootstrapSeed,
@@ -176,6 +177,12 @@ describe('bootstrap-seed validation & execution', () => {
     assert.equal(storedUser.isEmailVerified, true);
     assert.match(storedUser.passwordHash, /^\$argon2id\$/);
     assert.equal('password' in result.accounts[0], false);
+
+    const seededProfile = mock.taxProfiles.get(mock.workspaces[0].id);
+    assert.ok(seededProfile, 'expected seeded tax profile');
+    const profileCheck = questionnaireSchema.safeParse(seededProfile.answersJson);
+    assert.equal(profileCheck.success, true, 'seeded taxProfile answersJson must satisfy questionnaireSchema');
+    assert.equal(seededProfile.answersJson.maritalStatus, 'SINGLE');
   });
 
   test('seeds TAXPAYER_JOINT with two spouses linked in one CLASS_2 household', async () => {
@@ -212,6 +219,12 @@ describe('bootstrap-seed validation & execution', () => {
     assert.equal(mock.memberships[0].role, 'PRIMARY_FILER');
     assert.equal(mock.memberships[1].role, 'CO_FILER');
     assert.equal(result.demoDataSeeded, true);
+
+    const seededProfile = mock.taxProfiles.get(mock.workspaces[0].id);
+    assert.ok(seededProfile, 'expected seeded tax profile for joint household');
+    const profileCheck = questionnaireSchema.safeParse(seededProfile.answersJson);
+    assert.equal(profileCheck.success, true, 'joint seeded taxProfile answersJson must satisfy questionnaireSchema');
+    assert.equal(seededProfile.answersJson.maritalStatus, 'MARRIED');
   });
 
   test('seeds ADMIN_AND_TAXPAYER with adminEmails and LM Studio model + routes', async () => {

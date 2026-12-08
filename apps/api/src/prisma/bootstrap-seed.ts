@@ -3,6 +3,7 @@ import * as argon2 from 'argon2';
 import type { PrismaClient } from '@prisma/client';
 import {
   bootstrapSeedSchema,
+  normalizeQuestionnaireAnswers,
   type BootstrapSeedPayload,
   type SetupAccountPreset,
 } from '@luxtax/validation';
@@ -196,16 +197,16 @@ async function ensureWorkspace(
     });
   }
 
+  const initialMaritalStatus = params.taxClass === 'CLASS_2' ? 'MARRIED' : 'SINGLE';
   await prisma.taxProfile.upsert({
     where: { workspaceId: workspace.id },
     update: {},
     create: {
       workspaceId: workspace.id,
-      maritalStatus: params.taxClass === 'CLASS_2' ? 'MARRIED' : 'SINGLE',
-      answersJson: {
-        taxResidence: params.taxResidence,
-        preferredTaxClass: params.taxClass,
-      },
+      maritalStatus: initialMaritalStatus,
+      answersJson: normalizeQuestionnaireAnswers(undefined, {
+        maritalStatus: initialMaritalStatus,
+      }),
     },
   });
 

@@ -35,7 +35,8 @@ import {
   DiscoveredModelEntry,
 } from '@luxtax/contracts';
 import { LUXEMBOURG_TAX_TERMS } from '@luxtax/design-tokens';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { Modal } from './ui/Modal';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CardGridSkeleton, Skeleton } from './ui/Skeleton';
@@ -159,7 +160,13 @@ export function AdminConsoleView() {
   const [accessDenied, setAccessDenied] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [notification, setNotification] = useState<ToastMessage | null>(null);
+  const {
+    feedback: notification,
+    showFeedback: showToast,
+    dismissFeedback: dismissNotification,
+  } = useFeedback();
+  const [modelModalError, setModelModalError] = useState<string | null>(null);
+  const [routeModalError, setRouteModalError] = useState<string | null>(null);
 
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [editingModel, setEditingModel] = useState<ModelDefinitionDto | null>(null);
@@ -257,13 +264,6 @@ export function AdminConsoleView() {
     return currentDataset;
   };
 
-  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
-    setNotification({ type, message });
-    setTimeout(() => {
-      setNotification((curr) => (curr?.message === message ? null : curr));
-    }, 6000);
-  };
-
   const loadAdminData = async () => {
     setLoading(true);
     setAccessDenied(false);
@@ -281,15 +281,27 @@ export function AdminConsoleView() {
           apiClient.getAdminAudit({ limit: 15 }),
         ]);
 
-      if (ovRes.status === 403 || rulesRes.status === 403) {
+      const responses = [
+        ovRes,
+        rulesRes,
+        deadlinesRes,
+        formsRes,
+        modelsRes,
+        routesRes,
+        evalsRes,
+        auditRes,
+      ];
+
+      if (responses.some((r) => r.status === 403)) {
         setAccessDenied(true);
         setOverview(null);
         setLoading(false);
         return;
       }
 
-      if (ovRes.error && !ovRes.data) {
-        setLoadError(ovRes.error);
+      const firstError = responses.find((r) => r.error)?.error ?? null;
+      if (firstError) {
+        setLoadError(firstError);
       }
 
       if (ovRes.data) setOverview(ovRes.data);
@@ -342,6 +354,7 @@ export function AdminConsoleView() {
     setModalTestResult(null);
     setDiscoveredModels([]);
     setDiscoverMessage(null);
+    setModelModalError(null);
   };
 
   const handleApplyPreset = (preset: ModelPreset) => {
@@ -362,6 +375,7 @@ export function AdminConsoleView() {
     setModalTestResult(null);
     setDiscoveredModels([]);
     setDiscoverMessage(null);
+    setModelModalError(null);
   };
 
   const openCreateModelModal = () => {
@@ -398,6 +412,7 @@ export function AdminConsoleView() {
     setModalTestResult(null);
     setDiscoveredModels([]);
     setDiscoverMessage(null);
+    setModelModalError(null);
     setShowRegisterModal(true);
   };
 
@@ -489,12 +504,17 @@ export function AdminConsoleView() {
 
   const handleRegisterModelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModelModalError(null);
     if (!registerForm.displayName.trim() || !registerForm.modelIdentifier.trim()) {
-      showToast('error', 'Please fill in Model Name and Model Identifier');
+      const msg = 'Please fill in Model Name and Model Identifier';
+      setModelModalError(msg);
+      showToast('error', msg);
       return;
     }
     if (registerForm.capabilities.length === 0) {
-      showToast('error', 'Please select at least one capability');
+      const msg = 'Please select at least one capability';
+      setModelModalError(msg);
+      showToast('error', msg);
       return;
     }
     setIsSubmittingModel(true);
@@ -526,10 +546,9 @@ export function AdminConsoleView() {
           });
 
       if (res.error) {
-        showToast(
-          'error',
-          `Failed to ${editingModel ? 'update' : 'register'} model: ${res.error}`,
-        );
+        const msg = `Failed to ${editingModel ? 'update' : 'register'} model: ${res.error}`;
+        setModelModalError(msg);
+        showToast('error', msg);
       } else {
         showToast(
           'success',
@@ -543,7 +562,9 @@ export function AdminConsoleView() {
         await loadAdminData();
       }
     } catch (err: any) {
-      showToast('error', `Unexpected error: ${err.message}`);
+      const msg = `Unexpected error: ${err.message}`;
+      setModelModalError(msg);
+      showToast('error', msg);
     } finally {
       setIsSubmittingModel(false);
     }
@@ -569,6 +590,8 @@ export function AdminConsoleView() {
           );
         }
         await loadAdminData();
+      } else {
+        showToast('error', 'The server returned an empty response while assigning routes.');
       }
     } catch (err: any) {
       showToast('error', `Route assignment error: ${err.message}`);
@@ -644,6 +667,7 @@ export function AdminConsoleView() {
   };
 
   const handleOpenEditRoute = (route: ModelRouteDto) => {
+    setRouteModalError(null);
     setEditingRoute(route);
     setRouteForm({
       primaryModelId: route.primaryModelId,
@@ -657,6 +681,7 @@ export function AdminConsoleView() {
   const handleSaveRouteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRoute) return;
+    setRouteModalError(null);
     setIsSubmittingRoute(true);
     try {
       const res = await apiClient.updateAdminModelRoute(editingRoute.id, {
@@ -668,14 +693,18 @@ export function AdminConsoleView() {
       });
 
       if (res.error) {
-        showToast('error', `Failed to update route: ${res.error}`);
+        const msg = `Failed to update route: ${res.error}`;
+        setRouteModalError(msg);
+        showToast('error', msg);
       } else {
         showToast('success', `Route for "${editingRoute.taskName}" updated: Primary model is now ${routeForm.primaryModelId}`);
         setEditingRoute(null);
         await loadAdminData();
       }
     } catch (err: any) {
-      showToast('error', err.message);
+      const msg = err.message || 'Route update failed';
+      setRouteModalError(msg);
+      showToast('error', msg);
     } finally {
       setIsSubmittingRoute(false);
     }
@@ -708,6 +737,8 @@ export function AdminConsoleView() {
             : `Benchmark recorded below threshold: ${(res.data.exactMatchRate * 100).toFixed(1)}% exact match, ${(res.data.hallucinationRate * 100).toFixed(1)}% hallucination`,
         );
         await loadAdminData();
+      } else {
+        showToast('error', 'The server returned an empty response while running the benchmark.');
       }
     } catch (err: any) {
       showToast('error', `Benchmark error: ${err?.message || 'Unexpected error'}`);
@@ -758,7 +789,7 @@ export function AdminConsoleView() {
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={notification} onDismiss={() => setNotification(null)} />
+      <ToastBanner feedback={notification} onDismiss={dismissNotification} />
 
       {loadError && (
         <div
@@ -1670,6 +1701,14 @@ export function AdminConsoleView() {
           )}
 
           <form onSubmit={handleRegisterModelSubmit} className="space-y-4 text-xs">
+            {modelModalError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+              >
+                {modelModalError}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="model-display-name" className="mb-1 block font-semibold text-slate-700 dark:text-zinc-300">
@@ -2010,6 +2049,14 @@ export function AdminConsoleView() {
       >
         {editingRoute && (
           <form onSubmit={handleSaveRouteSubmit} className="space-y-4 text-xs">
+            {routeModalError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+              >
+                {routeModalError}
+              </div>
+            )}
             <div>
               <label htmlFor="route-primary-model" className="mb-1 block font-semibold text-zinc-700 dark:text-zinc-300">
                 Primary Model <span className="text-rose-500">*</span>
@@ -2018,24 +2065,57 @@ export function AdminConsoleView() {
                 id="route-primary-model"
                 required
                 value={routeForm.primaryModelId}
-                onChange={(e) =>
-                  setRouteForm((prev) => ({
-                    ...prev,
-                    primaryModelId: e.target.value,
-                    fallbackModelIds: prev.fallbackModelIds.filter((id) => id !== e.target.value),
-                  }))
-                }
+                onChange={(e) => {
+                  const nextModelId = e.target.value;
+                  const nextModel = models.find((m) => m.id === nextModelId);
+                  setRouteForm((prev) => {
+                    const nextTimeout =
+                      nextModel?.endpointUrl && prev.timeoutMs <= 15000
+                        ? nextModel.providerType === 'LOCAL'
+                          ? 90000
+                          : 60000
+                        : prev.timeoutMs;
+                    return {
+                      ...prev,
+                      primaryModelId: nextModelId,
+                      timeoutMs: nextTimeout,
+                      fallbackModelIds: prev.fallbackModelIds.filter((id) => id !== nextModelId),
+                    };
+                  });
+                }}
                 className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
               >
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.modelIdentifier}) [{m.providerType}]
+                    {m.displayName} ({m.modelIdentifier}) [{m.capabilities.join('/')} · {m.providerType}]
                   </option>
                 ))}
               </select>
               <p className="mt-1 text-[10px] text-zinc-500 dark:text-zinc-400">
                 Incoming requests for this task are directed to this primary model first.
               </p>
+              {(() => {
+                const selectedPrimary = models.find((m) => m.id === routeForm.primaryModelId);
+                const needsVision =
+                  editingRoute.taskName === 'document.ocr.receipt_scan' ||
+                  editingRoute.taskName === 'document.extract.business_expense';
+                if (!selectedPrimary) return null;
+                if (selectedPrimary.status !== 'ACTIVE') {
+                  return (
+                    <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-200">
+                      Warning: &ldquo;{selectedPrimary.displayName}&rdquo; is currently {selectedPrimary.status}. Activate it before relying on this route.
+                    </p>
+                  );
+                }
+                if (needsVision && !selectedPrimary.capabilities.includes('VISION')) {
+                  return (
+                    <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-200">
+                      Warning: &ldquo;{selectedPrimary.displayName}&rdquo; does not have the VISION capability enabled. Scanned PDFs and photos on {editingRoute.taskName} will skip it until VISION is checked on the model or a vision-capable model is chosen.
+                    </p>
+                  );
+                }
+                return null;
+              })()}
             </div>
 
             <div>

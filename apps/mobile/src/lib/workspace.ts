@@ -13,12 +13,30 @@ export type WorkspaceResolution =
   | { ok: true; workspaceId: string; taxYear: number }
   | { ok: false; reason: 'NO_HOUSEHOLD' | 'NO_WORKSPACE' | 'ERROR'; message: string };
 
+type ApiErrorShape = string | { message?: string } | null | undefined;
+
+function extractApiError(error: ApiErrorShape, fallback: string): string {
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object' && typeof error.message === 'string' && error.message.trim()) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export interface WorkspaceResolverClient {
-  getHouseholds(): Promise<{ data?: Array<{ id: string }> | null; error?: { message?: string } | null }>;
+  getHouseholds(): Promise<{
+    data?: readonly { id: string }[] | null;
+    error?: ApiErrorShape;
+    status?: number;
+  }>;
   getWorkspace(
     householdId: string,
     taxYear: number,
-  ): Promise<{ data?: { id: string } | null; error?: { message?: string } | null }>;
+  ): Promise<{
+    data?: { id: string } | null;
+    error?: ApiErrorShape;
+    status?: number;
+  }>;
 }
 
 /**
@@ -38,6 +56,13 @@ export async function resolveWorkspace(
 
     if (!targetHousehold) {
       const households = await client.getHouseholds();
+      if (households.error) {
+        return {
+          ok: false,
+          reason: 'ERROR',
+          message: extractApiError(households.error, 'Could not load households.'),
+        };
+      }
       const first = households.data?.[0];
       if (!first) {
         return {
@@ -50,6 +75,13 @@ export async function resolveWorkspace(
     }
 
     const workspace = await client.getWorkspace(targetHousehold, taxYear);
+    if (workspace.error && workspace.status !== 404) {
+      return {
+        ok: false,
+        reason: 'ERROR',
+        message: extractApiError(workspace.error, 'Could not load workspace.'),
+      };
+    }
     if (!workspace.data) {
       return {
         ok: false,

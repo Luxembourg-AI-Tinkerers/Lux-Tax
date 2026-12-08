@@ -14,7 +14,7 @@ import {
   TaskType,
   DocumentType,
 } from '@luxtax/contracts';
-import { QuestionnaireInput } from '@luxtax/validation';
+import { QuestionnaireInput, normalizeQuestionnaireAnswers } from '@luxtax/validation';
 
 @Injectable()
 export class QuestionnaireService {
@@ -50,18 +50,14 @@ export class QuestionnaireService {
       throw new NotFoundException('Workspace not found');
     }
 
-    const answers: QuestionnaireAnswersDto = workspace.taxProfile?.answersJson
-      ? (workspace.taxProfile.answersJson as unknown as QuestionnaireAnswersDto)
-      : {
-          maritalStatus: 'SINGLE',
-          hasEmploymentIncome: true,
-          hasPensionIncome: false,
-          hasPrimaryResidenceMortgage: false,
-          hasLifeInsuranceOrPensionPlan: false,
-          hasDonations: false,
-          hasFreelanceIncome: false,
-          childrenCount: 0,
-        };
+    const fallbackMaritalStatus =
+      workspace.taxProfile?.maritalStatus ??
+      (workspace.taxClass === 'CLASS_2' ? 'MARRIED' : 'SINGLE');
+
+    const answers: QuestionnaireAnswersDto = normalizeQuestionnaireAnswers(
+      workspace.taxProfile?.answersJson,
+      { maritalStatus: fallbackMaritalStatus },
+    ) as QuestionnaireAnswersDto;
 
     const readiness = await this.evaluateMissingItems(workspaceId, answers);
 

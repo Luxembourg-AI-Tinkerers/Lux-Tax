@@ -41,6 +41,7 @@ import {
   discoverModelsSchema,
   updateModelRouteSchema,
   runEvaluationSchema,
+  formatZodValidationError,
 } from '@luxtax/validation';
 
 // Interim gate: every route below requires an account named in the operator-managed
@@ -85,7 +86,9 @@ export class AdminController {
   ): Promise<ModelDefinitionDto> {
     const parse = createModelSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid model definition');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid model definition'),
+      );
     }
     return this.adminService.createModel(
       parse.data as CreateModelDto,
@@ -102,7 +105,9 @@ export class AdminController {
   ): Promise<ModelDefinitionDto> {
     const parse = updateModelSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid update data');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid update data'),
+      );
     }
     return this.adminService.updateModel(
       id,
@@ -130,7 +135,9 @@ export class AdminController {
   ): Promise<TestModelConnectionResultDto> {
     const parse = testModelConnectionSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid connection test payload');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid connection test payload'),
+      );
     }
     return this.adminService.testModelConnection(parse.data);
   }
@@ -141,7 +148,9 @@ export class AdminController {
   ): Promise<DiscoverModelsResultDto> {
     const parse = discoverModelsSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid model discovery payload');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid model discovery payload'),
+      );
     }
     return this.adminService.discoverEndpointModels(parse.data);
   }
@@ -171,7 +180,9 @@ export class AdminController {
   ): Promise<ModelRouteDto> {
     const parse = updateModelRouteSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid route update data');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid route update data'),
+      );
     }
     return this.adminService.updateModelRoute(
       id,
@@ -193,7 +204,9 @@ export class AdminController {
   ): Promise<EvaluationRunDto> {
     const parse = runEvaluationSchema.safeParse(body);
     if (!parse.success) {
-      throw new BadRequestException(parse.error.issues[0]?.message || 'Invalid evaluation run payload');
+      throw new BadRequestException(
+        formatZodValidationError(parse.error, 'Invalid evaluation run payload'),
+      );
     }
     return this.evaluationRunnerService.runGoldenEvaluation(
       parse.data,

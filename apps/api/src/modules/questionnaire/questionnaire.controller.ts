@@ -16,7 +16,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { questionnaireSchema } from '@luxtax/validation';
+import { questionnaireSchema, formatZodValidationError } from '@luxtax/validation';
 import { QuestionnaireAnswersDto, ReadinessDetailsDto, HouseholdRole } from '@luxtax/contracts';
 
 @Controller('api/workspaces/:workspaceId')
@@ -41,7 +41,7 @@ export class QuestionnaireController {
   ): Promise<{ answers: QuestionnaireAnswersDto; readiness: ReadinessDetailsDto }> {
     const parseResult = questionnaireSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.questionnaireService.saveProfile(
       workspaceId,

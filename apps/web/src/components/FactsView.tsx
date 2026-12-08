@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+  AlertCircle,
   Check,
   Euro,
   Landmark,
@@ -19,7 +20,8 @@ import { ConfirmedFactDto, FactCategory } from '@luxtax/contracts';
 import { FACT_INCLUSION_DOWNGRADE_MESSAGE, factInclusionWarning } from '../lib/fact-inclusion';
 import { splitNewFacts } from '../lib/fact-dedup';
 import { formatEuro } from '../lib/money';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { Modal } from './ui/Modal';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { TableSkeleton } from './ui/Skeleton';
@@ -99,7 +101,9 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
   const [deleting, setDeleting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FactFilter>('ALL');
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [addModalError, setAddModalError] = useState('');
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   const [newFact, setNewFact] = useState<NewFactForm>({
     category: FactCategory.EMPLOYMENT_INCOME,
@@ -109,16 +113,16 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
     isIncludedInReturn: true,
   });
 
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 4500);
-  };
-
   const refresh = async () => {
     setLoading(true);
     const res = await apiClient.getFacts(workspaceId);
-    if (res.data) {
+    if (res.error) {
+      setLoadError(res.error);
+    } else if (res.data) {
       setConfirmedFacts(res.data.confirmedFacts);
+      setLoadError('');
+    } else {
+      setLoadError('Confirmed tax facts could not be loaded.');
     }
     setLoading(false);
   };
@@ -199,9 +203,12 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
 
   const handleCreateFact = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAddModalError('');
     const num = parseFloat(newFact.amount);
     if (isNaN(num) || num <= 0) {
-      showFeedback('error', 'Please enter an amount greater than 0');
+      const msg = 'Please enter an amount greater than 0';
+      setAddModalError(msg);
+      showFeedback('error', msg);
       return;
     }
 
@@ -218,6 +225,7 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
 
     setAddingFact(false);
     if (res.error) {
+      setAddModalError(res.error);
       showFeedback('error', res.error);
       return;
     }
@@ -334,7 +342,27 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 sm:flex-row sm:items-center dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Confirmed facts could not be loaded: {loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 sm:self-center dark:border-rose-700/70 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -427,7 +455,10 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
             </button>
             <button
               type="button"
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => {
+                setAddModalError('');
+                setIsAddModalOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 active:scale-[0.98] dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -760,7 +791,10 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
       {/* Add Fact Modal */}
       <Modal
         isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={() => {
+          setAddModalError('');
+          setIsAddModalOpen(false);
+        }}
         titleId="add-fact-modal-title"
         title="Add Confirmed Tax Fact"
         subtitle="Values added here feed the Luxembourg calculation engine and Form 100 mapping."
@@ -769,6 +803,15 @@ export function FactsView({ workspaceId, onFactsChanged }: FactsViewProps) {
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleCreateFact} className="space-y-4">
+          {addModalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span>{addModalError}</span>
+            </div>
+          )}
           <div>
             <label
               htmlFor="fact-preset-select"

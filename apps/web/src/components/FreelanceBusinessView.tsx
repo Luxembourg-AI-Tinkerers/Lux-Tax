@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+  AlertCircle,
   Briefcase,
   Check,
   Info,
@@ -33,7 +34,8 @@ import {
 import { factInclusionWarning } from '../lib/fact-inclusion';
 import { removesFromReturn } from '../lib/document-visibility';
 import { formatEuro } from '../lib/money';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { Modal } from './ui/Modal';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { CardGridSkeleton, TableSkeleton } from './ui/Skeleton';
@@ -83,7 +85,11 @@ export function FreelanceBusinessView({
     nextVis: DocumentVisibility;
   } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [profileModalError, setProfileModalError] = useState('');
+  const [uploadModalError, setUploadModalError] = useState('');
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   const [profileForm, setProfileForm] = useState<UpdateFreelanceProfileDto>({
     businessName: '',
@@ -95,11 +101,6 @@ export function FreelanceBusinessView({
   const [uploadTargetOwnerId, setUploadTargetOwnerId] = useState<string>(currentUserId);
   const [uploadDocType, setUploadDocType] = useState<DocumentType>(DocumentType.FREELANCE_INVOICE);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 4500);
-  };
 
   const getMemberLabel = (userId?: string | null) => {
     if (!userId) return 'Household';
@@ -120,6 +121,9 @@ export function FreelanceBusinessView({
       apiClient.getFacts(workspaceId),
     ]);
 
+    const firstError =
+      profilesRes.error || metricsRes.error || docsRes.error || factsRes.error || '';
+    setLoadError(firstError);
     if (profilesRes.data) setProfiles(profilesRes.data);
     if (metricsRes.data) setMetrics(metricsRes.data);
     if (docsRes.data) setDocuments(docsRes.data);
@@ -190,6 +194,7 @@ export function FreelanceBusinessView({
   const handleOpenEditProfile = (ownerId: string) => {
     const existing = profiles.find((p) => p.ownerId === ownerId);
     setEditingOwnerId(ownerId);
+    setProfileModalError('');
     setProfileForm({
       businessName: existing?.businessName || '',
       activityType: existing?.activityType || 'Consulting & Services',
@@ -201,10 +206,14 @@ export function FreelanceBusinessView({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingOwnerId) return;
+    if (!editingOwnerId || savingProfile) return;
+    setProfileModalError('');
+    setSavingProfile(true);
 
     const res = await apiClient.updateFreelanceProfile(workspaceId, editingOwnerId, profileForm);
+    setSavingProfile(false);
     if (res.error) {
+      setProfileModalError(res.error);
       showFeedback('error', res.error);
     } else {
       showFeedback('success', 'Business profile updated successfully!');
@@ -216,8 +225,11 @@ export function FreelanceBusinessView({
 
   const handleUploadFreelanceDocument = async (e: React.FormEvent) => {
     e.preventDefault();
+    setUploadModalError('');
     if (!selectedFile) {
-      showFeedback('error', 'Please select a file to upload');
+      const msg = 'Please select a file to upload';
+      setUploadModalError(msg);
+      showFeedback('error', msg);
       return;
     }
 
@@ -237,6 +249,7 @@ export function FreelanceBusinessView({
 
       setUploading(false);
       if (res.error) {
+        setUploadModalError(res.error);
         showFeedback('error', res.error);
         return;
       }
@@ -278,6 +291,7 @@ export function FreelanceBusinessView({
 
     reader.onerror = () => {
       setUploading(false);
+      setUploadModalError('Failed to read file from disk');
       showFeedback('error', 'Failed to read file from disk');
     };
 
@@ -372,7 +386,27 @@ export function FreelanceBusinessView({
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 sm:flex-row sm:items-center dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Freelance data could not be loaded: {loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refreshData}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 sm:self-center dark:border-rose-700/70 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Header Banner */}
       <div className="rounded-2xl border border-zinc-200/85 bg-white p-5 shadow-[0_1px_2px_rgba(9,9,11,0.03)] sm:p-6 dark:border-zinc-800 dark:bg-[#161920] dark:shadow-none">
@@ -830,7 +864,10 @@ export function FreelanceBusinessView({
       {/* Upload Modal */}
       <Modal
         isOpen={isUploadModalOpen}
-        onClose={() => setIsUploadModalOpen(false)}
+        onClose={() => {
+          setUploadModalError('');
+          setIsUploadModalOpen(false);
+        }}
         titleId="freelance-upload-title"
         title="Add Freelance / Business Document"
         subtitle="Attribute invoices or business expenses to a spouse for Form 100 mapping."
@@ -838,6 +875,15 @@ export function FreelanceBusinessView({
         closeLabel="Close upload dialog"
       >
         <form onSubmit={handleUploadFreelanceDocument} className="space-y-4">
+          {uploadModalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span>{uploadModalError}</span>
+            </div>
+          )}
           <div>
             <label
               htmlFor="freelance-upload-owner"
@@ -936,7 +982,10 @@ export function FreelanceBusinessView({
       {/* Edit Profile Modal */}
       <Modal
         isOpen={isEditProfileOpen}
-        onClose={() => setIsEditProfileOpen(false)}
+        onClose={() => {
+          setProfileModalError('');
+          setIsEditProfileOpen(false);
+        }}
         titleId="freelance-profile-title"
         title="Configure Business Profile"
         subtitle="Set trading name, activity description, VAT status, and accounting method."
@@ -944,6 +993,15 @@ export function FreelanceBusinessView({
         closeLabel="Close profile dialog"
       >
         <form onSubmit={handleSaveProfile} className="space-y-4">
+          {profileModalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span>{profileModalError}</span>
+            </div>
+          )}
           <div>
             <label
               htmlFor="profile-business-name"
@@ -1035,9 +1093,10 @@ export function FreelanceBusinessView({
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-zinc-950 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              disabled={savingProfile}
+              className="rounded-xl bg-zinc-950 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
             >
-              Save Business Profile
+              {savingProfile ? 'Saving Profile...' : 'Save Business Profile'}
             </button>
           </div>
         </form>

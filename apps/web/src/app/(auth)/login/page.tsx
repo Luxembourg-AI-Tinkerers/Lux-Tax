@@ -48,6 +48,10 @@ export default function LoginPage() {
 
       // Check households and redirect
       const hhRes = await apiClient.getHouseholds();
+      if (hhRes.error) {
+        setError(`Signed in, but your households could not be loaded: ${hhRes.error}`);
+        return;
+      }
       if (hhRes.data && hhRes.data.length > 0) {
         router.push(`/${hhRes.data[0].id}/dashboard`);
       } else {

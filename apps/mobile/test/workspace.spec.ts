@@ -80,6 +80,34 @@ describe('Mobile workspace resolution (MOB-1)', () => {
     if (result.ok) assert.notStrictEqual(result.workspaceId, householdId);
   });
 
+  test('surfaces API string errors instead of misreporting NO_HOUSEHOLD or NO_WORKSPACE', async () => {
+    const hhErr = await resolveWorkspace(
+      {
+        getHouseholds: async () => ({ error: 'Session expired. Please sign in again.', status: 401 }),
+        getWorkspace: async () => ({ data: null }),
+      },
+      2025,
+    );
+    assert.strictEqual(hhErr.ok, false);
+    if (!hhErr.ok) {
+      assert.strictEqual(hhErr.reason, 'ERROR');
+      assert.match(hhErr.message, /Session expired/);
+    }
+
+    const wsErr = await resolveWorkspace(
+      {
+        getHouseholds: async () => ({ data: [{ id: 'h1' }], status: 200 }),
+        getWorkspace: async () => ({ error: 'Internal server error', status: 500 }),
+      },
+      2025,
+    );
+    assert.strictEqual(wsErr.ok, false);
+    if (!wsErr.ok) {
+      assert.strictEqual(wsErr.reason, 'ERROR');
+      assert.match(wsErr.message, /Internal server error/);
+    }
+  });
+
   test('isWorkspaceScopedId rejects null, undefined and empty strings', () => {
     assert.strictEqual(isWorkspaceScopedId('abc'), true);
     assert.strictEqual(isWorkspaceScopedId(''), false);

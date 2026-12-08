@@ -15,7 +15,8 @@ import { HelpTip } from './HelpTip';
 import { apiClient } from '../lib/api';
 import { formatEuro } from '../lib/money';
 import { TaxCalculationResultDto, ScenarioComparisonDto } from '@luxtax/contracts';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { CardGridSkeleton, Skeleton } from './ui/Skeleton';
 import { StatusBadge } from './ui/StatusBadge';
 
@@ -37,15 +38,10 @@ export function TaxCalculatorView({
   const [loading, setLoading] = useState(true);
   const [calculating, setCalculating] = useState(false);
   const [showProvenance, setShowProvenance] = useState(false);
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
   const [comparison, setComparison] = useState<ScenarioComparisonDto | null>(null);
   const [comparing, setComparing] = useState(false);
   const [loadError, setLoadError] = useState('');
-
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 4500);
-  };
 
   const loadCalculation = async () => {
     setLoading(true);
@@ -79,6 +75,8 @@ export function TaxCalculatorView({
       setCalc(res.data);
       showFeedback('success', `${res.data.taxYear} tax calculation completed successfully!`);
       onCalculated?.();
+    } else {
+      showFeedback('error', 'The server returned an empty response while running the tax calculation.');
     }
   };
 
@@ -94,6 +92,9 @@ export function TaxCalculatorView({
       showFeedback('error', res.error);
     } else if (res.data) {
       setComparison(res.data);
+    } else {
+      setComparison(null);
+      showFeedback('error', 'The server returned an empty response while comparing scenarios.');
     }
   };
 
@@ -118,6 +119,7 @@ export function TaxCalculatorView({
   if (staleStoredResult) {
     return (
       <div className="py-4">
+        <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
         <div className="mx-auto max-w-xl rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-xs dark:border-amber-800/70 dark:bg-amber-950/35 dark:shadow-none">
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
@@ -173,7 +175,7 @@ export function TaxCalculatorView({
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
 
       {/* Unsupported-scenario banner */}
       {calc && Array.isArray(calc.unsupported) && calc.unsupported.length > 0 && (

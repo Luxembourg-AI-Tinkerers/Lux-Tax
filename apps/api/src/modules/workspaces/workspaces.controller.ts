@@ -15,7 +15,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { HouseholdRole } from '@luxtax/contracts';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { initWorkspaceSchema } from '@luxtax/validation';
+import { initWorkspaceSchema, formatZodValidationError } from '@luxtax/validation';
 import {
   TaxYearWorkspaceDto,
   InitWorkspaceDto,
@@ -51,7 +51,7 @@ export class WorkspacesController {
   ): Promise<TaxYearWorkspaceDto> {
     const parseResult = initWorkspaceSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.workspacesService.initWorkspace(householdId, userId, parseResult.data);
   }

@@ -134,7 +134,7 @@ export default function MobileDocumentsScreen() {
       Alert.alert('Fact Confirmed', `Confirmed €${fact.fieldValue} as authoritative tax evidence.`);
       await loadData();
     } else {
-      Alert.alert('Error', res.error?.message || 'Failed to confirm fact');
+      Alert.alert('Error', res.error || 'Failed to confirm fact');
     }
   };
 

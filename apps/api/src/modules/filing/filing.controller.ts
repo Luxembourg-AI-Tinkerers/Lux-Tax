@@ -23,6 +23,7 @@ import {
   createFilingRecordSchema,
   updateAssessmentFollowUpSchema,
   extractAssessmentBulletinSchema,
+  formatZodValidationError,
 } from '@luxtax/validation';
 import {
   ReturnVersionDto,
@@ -74,7 +75,7 @@ export class FilingController {
   ): Promise<FilingRecordDto> {
     const parseResult = createFilingRecordSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.filingService.recordFiling(workspaceId, userId, parseResult.data, req.ip);
   }
@@ -87,7 +88,7 @@ export class FilingController {
   ): Promise<ExtractedBulletinCandidateDto> {
     const parseResult = extractAssessmentBulletinSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.filingService.extractAssessmentBulletin(workspaceId, parseResult.data);
   }
@@ -102,7 +103,7 @@ export class FilingController {
   ): Promise<AssessmentDto> {
     const parseResult = importAssessmentSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.filingService.importAssessment(workspaceId, userId, parseResult.data, req.ip);
   }
@@ -118,7 +119,7 @@ export class FilingController {
   ): Promise<AssessmentDto> {
     const parseResult = updateAssessmentFollowUpSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.filingService.updateAssessmentFollowUp(
       workspaceId,

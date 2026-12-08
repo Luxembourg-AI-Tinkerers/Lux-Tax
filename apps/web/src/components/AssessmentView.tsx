@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   CalendarPlus,
@@ -10,6 +11,7 @@ import {
   FileSearch,
   Loader2,
   Lock,
+  RefreshCw,
   Save,
   UploadCloud,
 } from 'lucide-react';
@@ -26,7 +28,8 @@ import {
   UpdateAssessmentFollowUpDto,
   WorkspaceStatus,
 } from '@luxtax/contracts';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { StatusBadge } from './ui/StatusBadge';
 
@@ -91,7 +94,8 @@ export function AssessmentView({
   const [bulletinExtraction, setBulletinExtraction] = useState<ExtractedBulletinCandidateDto | null>(null);
   const [rollingOver, setRollingOver] = useState(false);
   const [showRolloverConfirm, setShowRolloverConfirm] = useState(false);
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   const [filingRecord, setFilingRecord] = useState<FilingRecordDto | null>(null);
   const [filedAt, setFiledAt] = useState(todayIsoDate);
@@ -108,11 +112,6 @@ export function AssessmentView({
   const activeWorkspaceIdRef = useRef(workspace.id);
   const bulletinRequestIdRef = useRef(0);
 
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 5000);
-  };
-
   const loadAssessment = async (targetWorkspaceId = workspace.id) => {
     const [assessmentRes, filingRecordRes] = await Promise.all([
       apiClient.getAssessment(targetWorkspaceId),
@@ -120,6 +119,11 @@ export function AssessmentView({
     ]);
 
     if (activeWorkspaceIdRef.current !== targetWorkspaceId) return;
+
+    const filingErr =
+      filingRecordRes.error && filingRecordRes.status !== 403 ? filingRecordRes.error : '';
+    const firstError = assessmentRes.error || filingErr || '';
+    setLoadError(firstError);
 
     if (!filingRecordRes.error) {
       setFilingRecord(filingRecordRes.data ?? null);
@@ -191,6 +195,8 @@ export function AssessmentView({
           if (res.data.assessedTaxDue !== null) {
             setAssessedTax(res.data.assessedTaxDue);
           }
+        } else {
+          showFeedback('error', 'The server returned an empty response while reading the bulletin.');
         }
       } catch (err: unknown) {
         if (!isCurrentRequest()) return;
@@ -227,6 +233,8 @@ export function AssessmentView({
       setFollowUpAt(toDateInputValue(res.data.followUpAt));
       showFeedback('success', 'Official ACD Bulletin imported & discrepancy reconciliation generated!');
       onRefresh();
+    } else {
+      showFeedback('error', 'The server returned an empty response while importing the assessment.');
     }
   };
 
@@ -244,6 +252,8 @@ export function AssessmentView({
         `Successfully rolled over into tax year ${res.data.nextTaxYear}! Switch years using the tax year selector.`,
       );
       onRefresh();
+    } else {
+      showFeedback('error', 'The server returned an empty response while starting the next tax year.');
     }
   };
 
@@ -277,6 +287,8 @@ export function AssessmentView({
           : 'Filing recorded — the return version snapshot is now frozen.',
       );
       onRefresh();
+    } else {
+      showFeedback('error', 'The server returned an empty response while recording the filing.');
     }
   };
 
@@ -302,6 +314,8 @@ export function AssessmentView({
       setFollowUpAt(toDateInputValue(res.data.followUpAt));
       setIsFinal(res.data.isFinal === true);
       showFeedback('success', 'Assessment follow-up dates saved.');
+    } else {
+      showFeedback('error', 'The server returned an empty response while saving follow-up dates.');
     }
   };
 
@@ -317,7 +331,27 @@ export function AssessmentView({
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 sm:flex-row sm:items-center dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Assessment data could not be loaded: {loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => loadAssessment()}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 sm:self-center dark:border-rose-700/70 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Filing Record & Freeze Card */}
       <div className="rounded-2xl border border-zinc-200/85 bg-white p-6 shadow-[0_1px_2px_rgba(9,9,11,0.03)] dark:border-zinc-800 dark:bg-[#161920] dark:shadow-none">

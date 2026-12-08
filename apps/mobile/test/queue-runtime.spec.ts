@@ -7,6 +7,7 @@ import {
   type QueueStorage,
 } from '../src/lib/offline-queue';
 import {
+  createApiHandlers,
   createMemoryStorage,
   flushQueue,
   isNetworkError,
@@ -142,6 +143,41 @@ describe('Offline queue runtime (MOB-4)', () => {
 
     assert.strictEqual(result.deadLettered, 1);
     assert.strictEqual(queue.items.length, 0);
+  });
+
+  test('createApiHandlers surfaces string errors from LuxTaxApiClient so network vs validation classification works', async () => {
+    const handlers = createApiHandlers({
+      uploadDocument: async () => ({ error: 'Network error: Unable to reach the LuxTax API.' }),
+      calculateTax: async () => ({ error: 'Primary residence mortgage (hasPrimaryResidenceMortgage): is required' }),
+      approveReturn: async () => ({ data: { ok: true } }),
+    });
+
+    await assert.rejects(
+      () =>
+        handlers.UPLOAD_DOCUMENT!({
+          id: 'u1',
+          kind: 'UPLOAD_DOCUMENT',
+          workspaceId: 'w1',
+          enqueuedAt: T0,
+          seq: 1,
+          attempts: 0,
+          nextAttemptAt: T0,
+        }),
+      /Network error: Unable to reach the LuxTax API/,
+    );
+    await assert.rejects(
+      () =>
+        handlers.CALCULATE_TAX!({
+          id: 'c1',
+          kind: 'CALCULATE_TAX',
+          workspaceId: 'w1',
+          enqueuedAt: T0,
+          seq: 2,
+          attempts: 0,
+          nextAttemptAt: T0,
+        }),
+      /Primary residence mortgage/,
+    );
   });
 
   test('the singleton is replaceable for tests', () => {

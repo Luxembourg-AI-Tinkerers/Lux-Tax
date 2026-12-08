@@ -135,21 +135,25 @@ export async function flushQueue(
  * Minimal shape of the API surface the queue replays. Declared structurally so this
  * module has no runtime dependency on `@luxtax/api-client`.
  */
+type ApiErrorShape = string | { message?: string } | null | undefined;
+
 export interface QueueApi {
   uploadDocument(
     workspaceId: string,
     body: unknown,
-  ): Promise<{ data?: unknown; error?: { message?: string } | null }>;
-  calculateTax(workspaceId: string): Promise<{ data?: unknown; error?: { message?: string } | null }>;
-  approveReturn(workspaceId: string): Promise<{ data?: unknown; error?: { message?: string } | null }>;
+  ): Promise<{ data?: unknown; error?: ApiErrorShape }>;
+  calculateTax(workspaceId: string): Promise<{ data?: unknown; error?: ApiErrorShape }>;
+  approveReturn(workspaceId: string): Promise<{ data?: unknown; error?: ApiErrorShape }>;
 }
 
 /**
  * Turns a failed API response into a thrown error so `flushQueue` can classify and
  * schedule it. A success is a no-op.
  */
-function assertOk(res: { error?: { message?: string } | null }): void {
-  if (res.error) throw new Error(res.error.message ?? 'Request failed');
+function assertOk(res: { error?: ApiErrorShape }): void {
+  if (!res.error) return;
+  const message = typeof res.error === 'string' ? res.error : res.error.message;
+  throw new Error(message || 'Request failed');
 }
 
 /** Handlers that replay queued operations through the real client. */

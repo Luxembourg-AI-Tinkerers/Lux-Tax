@@ -204,3 +204,68 @@ describe('DocumentsView — removing a document from the return needs confirmati
     view.unmount();
   });
 });
+
+describe('DocumentsView — honest OCR diagnostics on Needs OCR and Re-scan', () => {
+  it('displays backend extractionReason in the vault and on Re-scan instead of a generic no-text message', async () => {
+    const detailedReason =
+      'Assigned vision model failed (LM Studio Qwen-VL: HTTP 404: Model not loaded). Check the model in Admin Console, verify it is loaded, or enter figures manually.';
+    const needsOcrDoc = {
+      ...documentWith(DocumentVisibility.SHARED_FOR_DISCUSSION),
+      documentType: DocumentType.UNKNOWN,
+      status: DocumentStatus.NEEDS_OCR,
+      ocrRequired: true,
+      extractionSource: 'NONE' as const,
+      extractionReason: detailedReason,
+    };
+
+    (globalThis as { fetch: unknown }).fetch = async (url: unknown, init: unknown) => {
+      const request = (init ?? {}) as { method?: string };
+      const method = request.method ?? 'GET';
+      const target = String(url);
+      if (target.endsWith('/reextract') && method === 'POST') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => needsOcrDoc };
+      }
+      if (target.endsWith('/documents') && method === 'GET') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => [needsOcrDoc] };
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ extractedFacts: [], confirmedFacts: [] }),
+      };
+    };
+
+    let renderer: ReturnType<typeof TestRenderer.create> | undefined;
+    await TestRenderer.act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(DocumentsView, {
+          workspaceId: 'ws-1',
+          members: [],
+          onFactsChanged: () => {},
+        }),
+      );
+    });
+
+    const initialText = textOf(renderer!.toJSON()).join(' ');
+    assert.match(initialText, /LM Studio Qwen-VL: HTTP 404/);
+
+    const rescanBtn = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join('').includes('Re-scan'),
+    );
+    assert.ok(rescanBtn, 'Re-scan button not rendered');
+
+    await TestRenderer.act(async () => {
+      (rescanBtn!.props.onClick as () => Promise<void>)();
+    });
+
+    const afterText = textOf(renderer!.toJSON()).join(' ');
+    assert.match(afterText, /Assigned vision model failed/);
+    assert.equal(
+      afterText.includes('This file still has no readable text. Configure an OCR model or enter the figures by hand.'),
+      false,
+    );
+
+    TestRenderer.act(() => renderer!.unmount());
+  });
+});

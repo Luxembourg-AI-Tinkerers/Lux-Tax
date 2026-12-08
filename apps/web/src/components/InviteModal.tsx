@@ -38,6 +38,8 @@ export function InviteModal({ householdId, isOpen, onClose, onSuccess }: InviteM
       const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
       setInvitationLink(`${origin}/invite/${res.data.invitationToken}`);
       onSuccess();
+    } else {
+      setError('The invitation could not be generated. Please try again.');
     }
   };
 

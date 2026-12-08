@@ -9,3 +9,4 @@ export * from './admin.schema';
 export * from './freelance.schema';
 export * from './notification.schema';
 export * from './desktop-setup.schema';
+export * from './format-validation-error';

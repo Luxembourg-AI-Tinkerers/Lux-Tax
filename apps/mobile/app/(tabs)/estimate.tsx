@@ -65,7 +65,7 @@ export default function MobileEstimateScreen() {
     if (res.data) {
       setCalcResult(res.data);
       await loadData();
-    } else if (isNetworkError(res.error?.message)) {
+    } else if (isNetworkError(res.error)) {
       // MOB-4: queue-first — the calculation is retried automatically once online.
       const queued = await enqueueOperation({
         kind: 'CALCULATE_TAX',
@@ -79,7 +79,7 @@ export default function MobileEstimateScreen() {
           : 'You are offline, and this calculation is already queued.',
       );
     } else {
-      Alert.alert('Calculation Failed', res.error?.message || 'Could not calculate tax');
+      Alert.alert('Calculation Failed', res.error || 'Could not calculate tax');
     }
   };
 
@@ -95,7 +95,7 @@ export default function MobileEstimateScreen() {
     if (res.data) {
       Alert.alert('Return Approved', 'Your approval has been recorded on this version of the declaration.');
       await loadData();
-    } else if (isNetworkError(res.error?.message)) {
+    } else if (isNetworkError(res.error)) {
       const queued = await enqueueOperation({
         kind: 'APPROVE_RETURN',
         workspaceId: workspace.id,
@@ -108,7 +108,7 @@ export default function MobileEstimateScreen() {
           : 'You are offline, and this approval is already queued.',
       );
     } else {
-      Alert.alert('Approval Failed', res.error?.message || 'Could not record approval');
+      Alert.alert('Approval Failed', res.error || 'Could not record approval');
     }
   };
 

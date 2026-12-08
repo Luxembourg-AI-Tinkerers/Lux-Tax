@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   Copy,
@@ -11,6 +12,7 @@ import {
   Lock,
   Package,
   Printer,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { HelpTip } from './HelpTip';
@@ -25,7 +27,8 @@ import {
   HouseholdDto,
   WorkspaceStatus,
 } from '@luxtax/contracts';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { StatusBadge, type BadgeTone } from './ui/StatusBadge';
 
 const VERSION_STATUS_STYLES: Record<
@@ -59,14 +62,10 @@ export function FilingPackageView({
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [copiedBox, setCopiedBox] = useState<string | null>(null);
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   const stepsStorageKey = `luxtax_myguichet_steps_${workspace.id}`;
-
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 5000);
-  };
 
   const loadFilingData = async () => {
     const [verRes, pkgRes, historyRes] = await Promise.all([
@@ -74,6 +73,8 @@ export function FilingPackageView({
       apiClient.getFilingPackage(workspace.id),
       apiClient.getReturnVersionHistory(workspace.id),
     ]);
+    const firstError = verRes.error || pkgRes.error || historyRes.error || '';
+    setLoadError(firstError);
     if (!verRes.error) setReturnVersion(verRes.data ?? null);
     if (!pkgRes.error) setFilingPackage(pkgRes.data ?? null);
     if (!historyRes.error) setHistory(historyRes.data ?? null);
@@ -116,6 +117,8 @@ export function FilingPackageView({
       );
       onRefresh();
       await loadFilingData();
+    } else {
+      showFeedback('error', 'The server returned an empty response while approving the return.');
     }
   };
 
@@ -131,6 +134,8 @@ export function FilingPackageView({
       showFeedback('success', 'Official Form 100 package and MyGuichet transfer guide generated!');
       onRefresh();
       await loadFilingData();
+    } else {
+      showFeedback('error', 'The server returned an empty response while generating the filing package.');
     }
   };
 
@@ -177,7 +182,7 @@ export function FilingPackageView({
     <div className="space-y-6">
       <ToastBanner
         feedback={feedback}
-        onDismiss={() => setFeedback(null)}
+        onDismiss={dismissFeedback}
         action={
           feedback?.message.includes('calculated before approving') && onNavigateToCalculator ? (
             <button
@@ -190,6 +195,26 @@ export function FilingPackageView({
           ) : undefined
         }
       />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="no-print flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 sm:flex-row sm:items-center dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Filing data could not be loaded: {loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadFilingData}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 sm:self-center dark:border-rose-700/70 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Step Progress Summary */}
       <div className="no-print grid gap-3 sm:grid-cols-3">

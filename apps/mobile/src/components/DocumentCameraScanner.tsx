@@ -177,7 +177,7 @@ export function DocumentCameraScanner({
       setUploading(false);
 
       // MOB-4: keep the scan instead of losing it when the connection drops.
-      if (!res.data && isNetworkError(res.error?.message)) {
+      if (!res.data && isNetworkError(res.error)) {
         const queued = await enqueueOperation({
           kind: 'UPLOAD_DOCUMENT',
           workspaceId,
@@ -204,7 +204,7 @@ export function DocumentCameraScanner({
         handleReset();
         onClose();
       } else {
-        Alert.alert('Upload Failed', res.error?.message || 'Failed to process document scan');
+        Alert.alert('Upload Failed', res.error || 'Failed to process document scan');
       }
     } catch (err: any) {
       setUploading(false);

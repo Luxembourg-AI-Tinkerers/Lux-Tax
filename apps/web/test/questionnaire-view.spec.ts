@@ -15,6 +15,7 @@ import { afterEach, describe, it } from 'node:test';
 import React from 'react';
 
 import type { QuestionnaireAnswersDto, ReadinessDetailsDto } from '@luxtax/contracts';
+import { questionnaireSchema } from '@luxtax/validation';
 import { FACT_INCLUSION_DOWNGRADE_MESSAGE } from '../src/lib/fact-inclusion';
 
 import { QuestionnaireView } from '../src/components/QuestionnaireView';
@@ -363,5 +364,100 @@ describe('QuestionnaireView — reads, saves, and writes facts', () => {
     const patch = calls.find((c) => c.method === 'PATCH' && c.url.includes('/facts/f-existing'));
     assert.ok(patch, `no PATCH on the existing fact: ${JSON.stringify(calls)}`);
     assert.equal((patch!.body as Record<string, unknown>).amount, '50000.00');
+  });
+
+  it('normalizes legacy partial answers from GET so saving sends valid booleans that satisfy questionnaireSchema', async () => {
+    const calls: Call[] = [];
+    (globalThis as { fetch: unknown }).fetch = async (url: unknown, init: unknown) => {
+      const request = (init ?? {}) as { method?: string; body?: string };
+      const method = request.method ?? 'GET';
+      const parsed = request.body ? JSON.parse(request.body) : undefined;
+      calls.push({ url: String(url), method, body: parsed });
+
+      const payload =
+        method === 'GET'
+          ? {
+              answers: { taxResidence: 'RESIDENT', preferredTaxClass: 'CLASS_1' },
+              readiness: READINESS,
+            }
+          : { answers: parsed, readiness: READINESS };
+      return { ok: true, status: 200, statusText: 'OK', json: async () => payload };
+    };
+
+    const { tree } = await mount();
+    await submitForm(tree);
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/questionnaire'));
+    assert.ok(put, 'expected PUT /questionnaire call');
+    const check = questionnaireSchema.safeParse(put!.body);
+    assert.equal(check.success, true, 'normalized save payload must pass questionnaireSchema');
+  });
+
+  it('shows save errors persistently both in ToastBanner and inline in the sticky footer', async () => {
+    (globalThis as { fetch: unknown }).fetch = async (_url: unknown, init: unknown) => {
+      const method = ((init ?? {}) as { method?: string }).method ?? 'GET';
+      if (method === 'PUT') {
+        return {
+          ok: false,
+          status: 400,
+          statusText: 'Bad Request',
+          json: async () => ({
+            message: 'Valeur locative fixation year (mortgageOccupancyYear): must be at most 2030',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ answers: ANSWERS, readiness: READINESS }),
+      };
+    };
+
+    const { tree } = await mount();
+    await submitForm(tree);
+
+    const renderedText = textOf(current!.toJSON()).join(' ');
+    const alertNodes = nodes(current!.toJSON()).filter((n) => n.props.role === 'alert');
+    assert.ok(alertNodes.length >= 1, 'expected role="alert" toast banner');
+    assert.match(renderedText, /Valeur locative fixation year \(mortgageOccupancyYear\)/);
+    // Sticky footer must also show the exact save error so users looking at the Save button see it immediately
+    const matches = renderedText.match(/Valeur locative fixation year/g) ?? [];
+    assert.ok(matches.length >= 2, `expected error in both ToastBanner and sticky footer, found ${matches.length}`);
+  });
+
+  it('initializes mortgageOccupancyYear when toggling primary mortgage on from an unset profile', async () => {
+    const noYearAnswers: QuestionnaireAnswersDto = {
+      maritalStatus: 'SINGLE',
+      hasEmploymentIncome: true,
+      hasFreelanceIncome: false,
+      hasPensionIncome: false,
+      hasPrimaryResidenceMortgage: false,
+      hasLifeInsuranceOrPensionPlan: false,
+      hasDonations: false,
+      childrenCount: 0,
+    };
+    const calls: Call[] = [];
+    (globalThis as { fetch: unknown }).fetch = async (url: unknown, init: unknown) => {
+      const request = (init ?? {}) as { method?: string; body?: string };
+      const method = request.method ?? 'GET';
+      const parsed = request.body ? JSON.parse(request.body) : undefined;
+      calls.push({ url: String(url), method, body: parsed });
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ answers: method === 'PUT' ? parsed : noYearAnswers, readiness: READINESS }),
+      };
+    };
+
+    const { tree } = await mount();
+    await toggleMortgage(tree);
+    await submitForm(nodes(current!.toJSON()));
+
+    const put = calls.find((c) => c.method === 'PUT' && c.url.endsWith('/questionnaire'));
+    assert.ok(put, 'expected PUT /questionnaire');
+    const check = questionnaireSchema.safeParse(put!.body);
+    assert.equal(check.success, true, 'toggling mortgage on must produce a valid payload');
   });
 });

@@ -16,7 +16,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { uploadDocumentSchema } from '@luxtax/validation';
+import { uploadDocumentSchema, formatZodValidationError } from '@luxtax/validation';
 import { DocumentDto, DocumentVisibility, HouseholdRole } from '@luxtax/contracts';
 import { FastifyRequest } from 'fastify';
 
@@ -35,7 +35,7 @@ export class DocumentsController {
   ): Promise<DocumentDto> {
     const parseResult = uploadDocumentSchema.safeParse(body);
     if (!parseResult.success) {
-      throw new BadRequestException(parseResult.error.issues[0]?.message || 'Validation failed');
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
     }
     return this.documentsService.uploadDocument(
       workspaceId,

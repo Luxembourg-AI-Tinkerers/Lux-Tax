@@ -54,6 +54,7 @@ export default function MobileTasksScreen() {
       hasEmploymentIncome: true,
       hasPensionIncome: false,
       hasPrimaryResidenceMortgage: true,
+      mortgageOccupancyYear: 2020,
       hasLifeInsuranceOrPensionPlan: false,
       hasDonations: false,
       childrenCount: 0,
@@ -62,7 +63,7 @@ export default function MobileTasksScreen() {
     setLoading(false);
 
     if (res.error) {
-      Alert.alert('Save Failed', res.error.message || 'Could not save the questionnaire.');
+      Alert.alert('Save Failed', res.error || 'Could not save the questionnaire.');
       return;
     }
 

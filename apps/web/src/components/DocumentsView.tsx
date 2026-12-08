@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+  AlertCircle,
   Camera,
   Check,
   CheckCheck,
@@ -21,14 +22,15 @@ import {
   DocumentVisibility,
   DocumentType,
   ExtractedFactDto,
-  FactCategory,
   HouseholdMemberDto,
+  factCategoryForFieldName,
 } from '@luxtax/contracts';
 import { CameraScanModal } from './CameraScanModal';
 import { factInclusionWarning } from '../lib/fact-inclusion';
 import { nextDocumentVisibility, removesFromReturn } from '../lib/document-visibility';
 import { formatEuro } from '../lib/money';
-import { ToastBanner, type ToastMessage } from './ui/ToastBanner';
+import { useFeedback } from '../lib/use-feedback';
+import { ToastBanner } from './ui/ToastBanner';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { TableSkeleton } from './ui/Skeleton';
 import { EmptyState } from './ui/EmptyState';
@@ -56,12 +58,8 @@ export function DocumentsView({ workspaceId, members = [], onFactsChanged }: Doc
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [pendingDeleteDoc, setPendingDeleteDoc] = useState<DocumentDto | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [feedback, setFeedback] = useState<ToastMessage | null>(null);
-
-  const showFeedback = (type: 'success' | 'error', message: string) => {
-    setFeedback({ type, message });
-    setTimeout(() => setFeedback((curr) => (curr?.message === message ? null : curr)), 4500);
-  };
+  const [loadError, setLoadError] = useState('');
+  const { feedback, showFeedback, dismissFeedback } = useFeedback();
 
   // Documents are always uploaded as private drafts. The state the user asked
   // for is applied through a second, audited call so a failed promotion is
@@ -91,6 +89,8 @@ export function DocumentsView({ workspaceId, members = [], onFactsChanged }: Doc
       apiClient.getFacts(workspaceId),
     ]);
 
+    const firstError = docsRes.error || factsRes.error || '';
+    setLoadError(firstError);
     if (docsRes.data) setDocuments(docsRes.data);
     if (factsRes.data) setExtractedFacts(factsRes.data.extractedFacts);
     setLoading(false);
@@ -125,6 +125,17 @@ export function DocumentsView({ workspaceId, members = [], onFactsChanged }: Doc
           showFeedback(
             'error',
             `Document "${file.name}" is saved as a private draft, but sharing it failed: ${patchError}`,
+          );
+        } else if (res.data.ocrRequired) {
+          showFeedback(
+            'error',
+            res.data.extractionReason ||
+              `Document "${file.name}" was uploaded, but has no readable text. Configure a vision/OCR model or enter the figures by hand.`,
+          );
+        } else if ((res.data.extractedFactsCount ?? 0) === 0) {
+          showFeedback(
+            'success',
+            `Document "${file.name}" uploaded (${res.data.documentType.replace(/_/g, ' ')}), but no deductible or income figures were found automatically.`,
           );
         } else {
           showFeedback('success', `Document "${file.name}" uploaded & parsed successfully!`);
@@ -245,42 +256,8 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
 
   const handleConfirmExtractedFact = async (fact: ExtractedFactDto) => {
     setConfirmingId(fact.id);
-    let category = FactCategory.OTHER_DEDUCTION;
-    const nameLower = fact.fieldName.toLowerCase();
     const doc = documents.find((d) => d.id === fact.documentId);
-
-    if (
-      doc?.documentType === DocumentType.FREELANCE_INVOICE ||
-      nameLower.includes('freelance') ||
-      nameLower.includes('client_revenue')
-    ) {
-      category = FactCategory.FREELANCE_INCOME;
-    } else if (
-      doc?.documentType === DocumentType.BUSINESS_EXPENSE ||
-      nameLower.includes('business_expense') ||
-      nameLower.includes('operating_expense')
-    ) {
-      category = FactCategory.BUSINESS_EXPENSE;
-    } else if (nameLower.includes('childcare') || nameLower.includes('creche')) {
-      category = FactCategory.CHILDCARE_EXPENSE;
-    } else if (nameLower.includes('donation')) {
-      category = FactCategory.DONATION_DEDUCTION;
-    } else if (nameLower.includes('gross') || nameLower.includes('salary') || nameLower.includes('remuneration')) {
-      category = FactCategory.EMPLOYMENT_INCOME;
-    } else if (nameLower.includes('mortgage') || nameLower === 'code_141') {
-      category = FactCategory.MORTGAGE_DEDUCTION;
-    } else if (nameLower.includes('insurance') || nameLower.includes('pension')) {
-      category = FactCategory.INSURANCE_DEDUCTION;
-    } else if (
-      nameLower.includes('work') ||
-      nameLower.includes('training') ||
-      nameLower.includes('course') ||
-      nameLower.includes('medical') ||
-      nameLower.includes('domestic') ||
-      nameLower.includes('invoice')
-    ) {
-      category = FactCategory.OTHER_DEDUCTION;
-    }
+    const category = factCategoryForFieldName(fact.fieldName, doc?.documentType);
 
     const res = await apiClient.confirmFact(workspaceId, {
       extractedFactId: fact.id,
@@ -363,7 +340,11 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
     }
 
     if (res.data?.ocrRequired) {
-      showFeedback('error', 'This file still has no readable text. Configure an OCR model or enter the figures by hand.');
+      showFeedback(
+        'error',
+        res.data.extractionReason ||
+          'This file still has no readable text. Configure an OCR model or enter the figures by hand.',
+      );
     } else if ((res.data?.extractedFactsCount ?? 0) === 0) {
       // Confirmed figures are kept on purpose, so "nothing new" is a success.
       showFeedback('success', 'Re-read the document. No new figures — the ones you already confirmed are kept.');
@@ -396,7 +377,27 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
 
   return (
     <div className="space-y-6">
-      <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
+      <ToastBanner feedback={feedback} onDismiss={dismissFeedback} />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-col justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 sm:flex-row sm:items-center dark:border-rose-800/70 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span>Documents could not be loaded: {loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 sm:self-center dark:border-rose-700/70 dark:bg-rose-950/70 dark:text-rose-200 dark:hover:bg-rose-900/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
 
       {/* Upload Dropzone */}
       <div
@@ -680,10 +681,18 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
                           </p>
                         </div>
                       </div>
-                      <span className="shrink-0 rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                        {doc.documentType.replace(/_/g, ' ')}
-                      </span>
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                        <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                          {doc.documentType.replace(/_/g, ' ')}
+                        </span>
+                        {doc.ocrRequired && <StatusBadge tone="warning">Needs OCR</StatusBadge>}
+                      </div>
                     </div>
+                    {doc.ocrRequired && doc.extractionReason && (
+                      <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/35 dark:text-amber-200">
+                        {doc.extractionReason}
+                      </p>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <button
@@ -761,14 +770,21 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
                           </StatusBadge>
                         </td>
                         <td className="px-6 py-3.5">
-                          <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                            {doc.documentType.replace(/_/g, ' ')}
-                          </span>
-                          {doc.ocrRequired && (
-                            <span className="ml-2 inline-flex items-center gap-1 align-middle">
-                              <StatusBadge tone="warning">Needs OCR</StatusBadge>
-                              <HelpTip id="needsOcr" />
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                              {doc.documentType.replace(/_/g, ' ')}
                             </span>
+                            {doc.ocrRequired && (
+                              <span className="inline-flex items-center gap-1 align-middle">
+                                <StatusBadge tone="warning">Needs OCR</StatusBadge>
+                                <HelpTip id="needsOcr" />
+                              </span>
+                            )}
+                          </div>
+                          {doc.ocrRequired && doc.extractionReason && (
+                            <p className="mt-1 max-w-xs text-[11px] leading-snug text-amber-800 dark:text-amber-300/90">
+                              {doc.extractionReason}
+                            </p>
                           )}
                         </td>
                         <td className="px-6 py-3.5">

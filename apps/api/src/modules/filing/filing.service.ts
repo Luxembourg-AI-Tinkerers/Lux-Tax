@@ -16,6 +16,7 @@ import {
 } from './filing-package-evidence';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { normalizeQuestionnaireAnswers } from '@luxtax/validation';
 import {
   TaxClass,
   HouseholdRole,
@@ -1502,13 +1503,17 @@ export class FilingService {
         },
       });
 
-      // Roll forward tax profile answers
+      // Roll forward tax profile answers (normalized so legacy/partial JSON never propagates)
       if (currentWorkspace.taxProfile) {
+        const normalizedAnswers = normalizeQuestionnaireAnswers(
+          currentWorkspace.taxProfile.answersJson,
+          { maritalStatus: currentWorkspace.taxProfile.maritalStatus },
+        );
         await this.prisma.taxProfile.create({
           data: {
             workspaceId: nextWorkspace.id,
             maritalStatus: currentWorkspace.taxProfile.maritalStatus,
-            answersJson: currentWorkspace.taxProfile.answersJson as any,
+            answersJson: normalizedAnswers as any,
           },
         });
       }

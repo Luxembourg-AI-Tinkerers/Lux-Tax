@@ -64,6 +64,10 @@ export default function RegisterPage() {
       const hhRes = await apiClient.createHousehold({ name: hhName });
 
       setLoading(false);
+      if (hhRes.error) {
+        setError(`Account created, but your initial household could not be set up: ${hhRes.error}`);
+        return;
+      }
       if (hhRes.data) {
         router.push(`/${hhRes.data.id}/dashboard`);
       } else {

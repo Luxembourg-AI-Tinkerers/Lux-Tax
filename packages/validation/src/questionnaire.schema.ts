@@ -137,7 +137,10 @@ export const questionnaireSchema = z.object({
   rentalCompletionYear: z.number().int().min(1800).max(2100).optional(),
   rentalEnergyRenovationAmount: z.number().min(0).max(100_000_000).optional(),
   rentalInterest: z.number().min(0).max(100_000_000).optional(),
-  foreignCountry: z.string().length(2).optional(),
+  foreignCountry: z
+    .string()
+    .length(2, 'Foreign country must be a 2-letter ISO code (e.g. FR, DE, BE)')
+    .optional(),
   foreignAmount: z.number().min(0).max(100_000_000).optional(),
   foreignTax: z.number().min(0).max(100_000_000).optional(),
   nonResidentAssimilation: z.boolean().optional(),
@@ -207,3 +210,116 @@ export const questionnaireSchema = z.object({
 });
 
 export type QuestionnaireInput = z.infer<typeof questionnaireSchema>;
+
+const VALID_MARITAL_STATUSES = new Set<QuestionnaireInput['maritalStatus']>([
+  'SINGLE',
+  'MARRIED',
+  'PACS',
+  'DIVORCED',
+  'WIDOWED',
+]);
+
+/**
+ * Default answers for a fresh or legacy/partial TaxProfile row.
+ * Every required field of `questionnaireSchema` is explicitly populated so
+ * loading and saving a profile can never fail with "expected boolean, received undefined".
+ */
+export const DEFAULT_QUESTIONNAIRE_ANSWERS: Readonly<
+  Pick<
+    QuestionnaireInput,
+    | 'maritalStatus'
+    | 'hasEmploymentIncome'
+    | 'hasPensionIncome'
+    | 'hasPrimaryResidenceMortgage'
+    | 'hasLifeInsuranceOrPensionPlan'
+    | 'hasDonations'
+    | 'hasFreelanceIncome'
+    | 'childrenCount'
+  >
+> = Object.freeze({
+  maritalStatus: 'SINGLE',
+  hasEmploymentIncome: true,
+  hasPensionIncome: false,
+  hasPrimaryResidenceMortgage: false,
+  hasLifeInsuranceOrPensionPlan: false,
+  hasDonations: false,
+  hasFreelanceIncome: false,
+  childrenCount: 0,
+});
+
+function resolveMaritalStatus(
+  value: unknown,
+  fallback?: unknown,
+): QuestionnaireInput['maritalStatus'] {
+  if (typeof value === 'string' && VALID_MARITAL_STATUSES.has(value as QuestionnaireInput['maritalStatus'])) {
+    return value as QuestionnaireInput['maritalStatus'];
+  }
+  if (typeof fallback === 'string' && VALID_MARITAL_STATUSES.has(fallback as QuestionnaireInput['maritalStatus'])) {
+    return fallback as QuestionnaireInput['maritalStatus'];
+  }
+  return DEFAULT_QUESTIONNAIRE_ANSWERS.maritalStatus;
+}
+
+/**
+ * Normalizes a stored `answersJson` payload (including legacy/bootstrap-seeded
+ * objects such as `{ taxResidence, preferredTaxClass }` or `{}`) into a complete
+ * `QuestionnaireInput` without mutating the source object or adding spurious
+ * `undefined` properties.
+ */
+export function normalizeQuestionnaireAnswers(
+  raw: unknown,
+  fallback?: { readonly maritalStatus?: unknown },
+): QuestionnaireInput {
+  const source =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+
+  // Strip non-schema legacy bootstrap keys and empty-string foreignCountry
+  const cleaned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key === 'taxResidence' || key === 'preferredTaxClass') continue;
+    if (key === 'foreignCountry' && (value === '' || value === null)) continue;
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+
+  const childrenCount =
+    typeof source.childrenCount === 'number' &&
+    Number.isInteger(source.childrenCount) &&
+    source.childrenCount >= 0 &&
+    source.childrenCount <= 20
+      ? source.childrenCount
+      : DEFAULT_QUESTIONNAIRE_ANSWERS.childrenCount;
+
+  return {
+    ...(cleaned as Partial<QuestionnaireInput>),
+    maritalStatus: resolveMaritalStatus(source.maritalStatus, fallback?.maritalStatus),
+    hasEmploymentIncome:
+      typeof source.hasEmploymentIncome === 'boolean'
+        ? source.hasEmploymentIncome
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasEmploymentIncome,
+    hasPensionIncome:
+      typeof source.hasPensionIncome === 'boolean'
+        ? source.hasPensionIncome
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasPensionIncome,
+    hasPrimaryResidenceMortgage:
+      typeof source.hasPrimaryResidenceMortgage === 'boolean'
+        ? source.hasPrimaryResidenceMortgage
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasPrimaryResidenceMortgage,
+    hasLifeInsuranceOrPensionPlan:
+      typeof source.hasLifeInsuranceOrPensionPlan === 'boolean'
+        ? source.hasLifeInsuranceOrPensionPlan
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasLifeInsuranceOrPensionPlan,
+    hasDonations:
+      typeof source.hasDonations === 'boolean'
+        ? source.hasDonations
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasDonations,
+    hasFreelanceIncome:
+      typeof source.hasFreelanceIncome === 'boolean'
+        ? source.hasFreelanceIncome
+        : DEFAULT_QUESTIONNAIRE_ANSWERS.hasFreelanceIncome,
+    childrenCount,
+  };
+}

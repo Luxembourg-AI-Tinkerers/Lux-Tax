@@ -66,6 +66,7 @@ export function CameraScanModal({
   const [selectedCategoryId, setSelectedCategoryId] = useState(SCAN_CATEGORIES[2].id);
   const [visibility, setVisibility] = useState<DocumentVisibility>(DocumentVisibility.INCLUDED_IN_RETURN);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -86,6 +87,7 @@ export function CameraScanModal({
       stopCamera();
       setCapturedImage(null);
       setCameraError(null);
+      setUploadError(null);
     }
   }, [isOpen]);
 
@@ -161,6 +163,7 @@ export function CameraScanModal({
   const handleUpload = async () => {
     if (!capturedImage) return;
 
+    setUploadError(null);
     setUploading(true);
     const base64 = capturedImage.split(',')[1];
     const dateStr = new Date().toISOString().split('T')[0];
@@ -179,6 +182,7 @@ export function CameraScanModal({
 
     if (res.error) {
       setUploading(false);
+      setUploadError(res.error);
       onError(res.error);
       return;
     }
@@ -324,6 +328,14 @@ export function CameraScanModal({
         </div>
       ) : (
         <div className="space-y-5">
+          {uploadError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200"
+            >
+              {uploadError}
+            </div>
+          )}
           <div className="relative flex aspect-4/3 items-center justify-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 dark:border-zinc-800">
             <img
               src={capturedImage}
@@ -393,7 +405,10 @@ export function CameraScanModal({
           <div className="flex gap-2.5 border-t border-slate-100 pt-4 dark:border-zinc-800">
             <button
               type="button"
-              onClick={() => setCapturedImage(null)}
+              onClick={() => {
+                setUploadError(null);
+                setCapturedImage(null);
+              }}
               disabled={uploading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
