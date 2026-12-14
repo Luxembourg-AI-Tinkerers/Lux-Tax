@@ -8,12 +8,14 @@ import {
   CheckCheck,
   FileText,
   Loader2,
+  Pencil,
   RefreshCw,
   RotateCw,
   Search,
   Sparkles,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { HelpTip } from './HelpTip';
 import { apiClient } from '../lib/api';
@@ -29,6 +31,13 @@ import { CameraScanModal } from './CameraScanModal';
 import { factInclusionWarning } from '../lib/fact-inclusion';
 import { nextDocumentVisibility, removesFromReturn } from '../lib/document-visibility';
 import { formatEuro } from '../lib/money';
+import {
+  DOCUMENT_TYPE_OPTIONS,
+  EXTRACTED_FIELD_OPTIONS,
+  formatDocumentTypeLabel,
+  formatExtractionEngineLabel,
+  getExtractedFieldMeta,
+} from '../lib/fact-field-meta';
 import { useFeedback } from '../lib/use-feedback';
 import { ToastBanner } from './ui/ToastBanner';
 import { ConfirmDialog } from './ui/ConfirmDialog';
@@ -49,10 +58,15 @@ export function DocumentsView({ workspaceId, members = [], onFactsChanged }: Doc
   const [visibilityFilter, setVisibilityFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [uploadOwnerId, setUploadOwnerId] = useState<string>('');
+  const [uploadDocumentType, setUploadDocumentType] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+  const [editingFactId, setEditingFactId] = useState<string | null>(null);
+  const [editFieldName, setEditFieldName] = useState<string>('');
+  const [editAmount, setEditAmount] = useState<string>('');
   const [bulkConfirming, setBulkConfirming] = useState(false);
   const [reextractingId, setReextractingId] = useState<string | null>(null);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
@@ -110,6 +124,7 @@ export function DocumentsView({ workspaceId, members = [], onFactsChanged }: Doc
         fileContentBase64: base64,
         mimeType: file.type || 'text/plain',
         ownerId: resolvedUploadOwnerId,
+        documentType: (uploadDocumentType as DocumentType) || undefined,
       });
 
       if (res.error) {
@@ -254,16 +269,41 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
     }
   };
 
-  const handleConfirmExtractedFact = async (fact: ExtractedFactDto) => {
+  const startEditExtractedFact = (fact: ExtractedFactDto) => {
+    setEditingFactId(fact.id);
+    setEditFieldName(fact.fieldName);
+    setEditAmount(fact.fieldValue);
+  };
+
+  const cancelEditExtractedFact = () => {
+    setEditingFactId(null);
+    setEditFieldName('');
+    setEditAmount('');
+  };
+
+  const handleConfirmExtractedFact = async (
+    fact: ExtractedFactDto,
+    override?: { fieldName: string; amount: string },
+  ) => {
+    const fieldKey = (override?.fieldName ?? fact.fieldName).trim();
+    const rawAmount = (override?.amount ?? fact.fieldValue).trim().replace(',', '.');
+    const numericAmount = Number(rawAmount);
+    if (!fieldKey || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      showFeedback('error', 'Enter a valid positive amount in EUR (for example 1250.50) before confirming.');
+      return;
+    }
+    const formattedAmount = numericAmount.toFixed(2);
+
     setConfirmingId(fact.id);
     const doc = documents.find((d) => d.id === fact.documentId);
-    const category = factCategoryForFieldName(fact.fieldName, doc?.documentType);
+    const category = factCategoryForFieldName(fieldKey, doc?.documentType);
+    const meta = getExtractedFieldMeta(fieldKey, doc?.documentType);
 
     const res = await apiClient.confirmFact(workspaceId, {
       extractedFactId: fact.id,
       category,
-      fieldKey: fact.fieldName,
-      amount: fact.fieldValue,
+      fieldKey,
+      amount: formattedAmount,
       currency: fact.currency,
       isIncludedInReturn: true,
       isSharedWithHousehold: true,
@@ -275,17 +315,38 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
       return;
     }
 
+    if (editingFactId === fact.id) {
+      cancelEditExtractedFact();
+    }
+
     // A shared-for-discussion document is saved but excluded from the return.
     // Never report that as included.
     const inclusionWarning = factInclusionWarning(true, res.data?.isIncludedInReturn);
     if (inclusionWarning) {
-      showFeedback('error', `Confirmed ${formatEuro(fact.fieldValue)} (${fact.fieldName}). ${inclusionWarning}`);
+      showFeedback('error', `Confirmed ${formatEuro(formattedAmount)} (${meta.label}). ${inclusionWarning}`);
     } else {
-      showFeedback('success', `Confirmed ${formatEuro(fact.fieldValue)} (${fact.fieldName}) into return facts!`);
+      showFeedback('success', `Confirmed ${formatEuro(formattedAmount)} (${meta.label}) into return facts!`);
     }
 
     await refresh();
     onFactsChanged();
+  };
+
+  const handleDismissExtractedFact = async (fact: ExtractedFactDto) => {
+    setDismissingId(fact.id);
+    const res = await apiClient.dismissExtractedFact(workspaceId, fact.id);
+    setDismissingId(null);
+
+    if (res.error) {
+      showFeedback('error', res.error);
+      return;
+    }
+
+    if (editingFactId === fact.id) {
+      cancelEditExtractedFact();
+    }
+    showFeedback('info', `Dismissed extracted figure (${getExtractedFieldMeta(fact.fieldName).label}).`);
+    await refresh();
   };
 
   /**
@@ -329,9 +390,13 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
    * Reads a stored document again. Used when an OCR model was activated after
    * the upload, or when the first read found nothing.
    */
-  const handleReextract = async (docId: string) => {
+  const handleReextract = async (docId: string, overrideType?: DocumentType) => {
     setReextractingId(docId);
-    const res = await apiClient.reextractDocument(workspaceId, docId);
+    const res = await apiClient.reextractDocument(
+      workspaceId,
+      docId,
+      overrideType ? { documentType: overrideType, preferAiModel: true } : { preferAiModel: true },
+    );
     setReextractingId(null);
 
     if (res.error) {
@@ -339,6 +404,7 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
       return;
     }
 
+    const readerNote = res.data?.modelUsed ? ` via ${res.data.modelUsed}` : '';
     if (res.data?.ocrRequired) {
       showFeedback(
         'error',
@@ -347,9 +413,9 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
       );
     } else if ((res.data?.extractedFactsCount ?? 0) === 0) {
       // Confirmed figures are kept on purpose, so "nothing new" is a success.
-      showFeedback('success', 'Re-read the document. No new figures — the ones you already confirmed are kept.');
+      showFeedback('success', `Re-read the document${readerNote}. No new figures — the ones you already confirmed are kept.`);
     } else {
-      showFeedback('success', `Re-read the document: ${res.data?.extractedFactsCount} figure(s) found.`);
+      showFeedback('success', `Re-read the document${readerNote}: ${res.data?.extractedFactsCount} figure(s) found.`);
     }
 
     await refresh();
@@ -425,26 +491,47 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
           Drag and drop a file here, scan receipts (crèche, domestic help, donations), or upload official certificates (PDF, JPG, PNG, TXT).
         </p>
 
-        {members.length > 0 && (
-          <div className="mb-4 inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-            <label htmlFor="doc-upload-owner" className="font-semibold text-zinc-600 dark:text-zinc-300">
-              Attribute to Spouse:
+        <div className="mb-4 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/60">
+            <label htmlFor="doc-upload-type" className="font-semibold text-zinc-600 dark:text-zinc-300">
+              Document Type:
             </label>
             <select
-              id="doc-upload-owner"
-              value={uploadOwnerId}
-              onChange={(e) => setUploadOwnerId(e.target.value)}
+              id="doc-upload-type"
+              value={uploadDocumentType}
+              onChange={(e) => setUploadDocumentType(e.target.value)}
               className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
             >
-              <option value="">Household / Primary</option>
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.user?.email || m.userId.substring(0, 8)} ({m.role.replace(/_/g, ' ')})
+              <option value="">Auto-detect</option>
+              {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
           </div>
-        )}
+
+          {members.length > 0 && (
+            <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-zinc-900/60">
+              <label htmlFor="doc-upload-owner" className="font-semibold text-zinc-600 dark:text-zinc-300">
+                Attribute to Spouse:
+              </label>
+              <select
+                id="doc-upload-owner"
+                value={uploadOwnerId}
+                onChange={(e) => setUploadOwnerId(e.target.value)}
+                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-400"
+              >
+                <option value="">Household / Primary</option>
+                {members.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.user?.email || m.userId.substring(0, 8)} ({m.role.replace(/_/g, ' ')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -509,41 +596,151 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
           </div>
 
           <div className="divide-y divide-amber-200/70 overflow-hidden rounded-xl border border-amber-200 bg-white dark:divide-amber-800/50 dark:border-amber-800/60 dark:bg-[#161920]">
-            {unconfirmedFacts.map((fact) => (
-              <div
-                key={fact.id}
-                className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-xs font-bold text-zinc-950 dark:bg-zinc-800 dark:text-zinc-100">
-                      {fact.fieldName}
-                    </span>
-                    <span className="tabular-nums text-sm font-extrabold text-zinc-950 dark:text-zinc-50">
-                      {formatEuro(fact.fieldValue)}
-                    </span>
-                    <StatusBadge tone="info">
-                      <span className="tabular-nums">Confidence: {(fact.confidence * 100).toFixed(0)}%</span>
-                    </StatusBadge>
-                  </div>
-                  {fact.sourceSnippet && (
-                    <span className="mt-1.5 block truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                      Source: &quot;{fact.sourceSnippet}&quot;
-                    </span>
-                  )}
-                </div>
+            {unconfirmedFacts.map((fact) => {
+              const sourceDoc = documents.find((d) => d.id === fact.documentId);
+              const meta = getExtractedFieldMeta(fact.fieldName, sourceDoc?.documentType);
+              const engineLabel = formatExtractionEngineLabel(
+                sourceDoc?.modelUsed,
+                sourceDoc?.extractionSource,
+              );
+              const isEditing = editingFactId === fact.id;
 
-                <button
-                  type="button"
-                  onClick={() => handleConfirmExtractedFact(fact)}
-                  disabled={confirmingId === fact.id}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 active:scale-[0.98] disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+              return (
+                <div
+                  key={fact.id}
+                  className="flex flex-col justify-between gap-3 p-4 lg:flex-row lg:items-center"
                 >
-                  <Check className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600" aria-hidden="true" />
-                  <span>{confirmingId === fact.id ? 'Confirming...' : 'Confirm Figure into Return'}</span>
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    {isEditing ? (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor={`edit-field-${fact.id}`}
+                            className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400"
+                          >
+                            Tax Field Meaning
+                          </label>
+                          <select
+                            id={`edit-field-${fact.id}`}
+                            value={editFieldName}
+                            onChange={(e) => setEditFieldName(e.target.value)}
+                            className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                          >
+                            {!EXTRACTED_FIELD_OPTIONS.some((o) => o.key === editFieldName) && editFieldName && (
+                              <option value={editFieldName}>{meta.label} ({editFieldName})</option>
+                            )}
+                            {EXTRACTED_FIELD_OPTIONS.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.label} — {opt.meaning}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`edit-amount-${fact.id}`}
+                            className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400"
+                          >
+                            Amount (EUR)
+                          </label>
+                          <input
+                            id={`edit-amount-${fact.id}`}
+                            type="text"
+                            inputMode="decimal"
+                            value={editAmount}
+                            onChange={(e) => setEditAmount(e.target.value)}
+                            className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-zinc-950 focus:border-zinc-950 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-zinc-950 dark:text-zinc-50">
+                            {meta.label}
+                          </span>
+                          <span className="tabular-nums text-sm font-extrabold text-zinc-950 dark:text-zinc-50">
+                            {formatEuro(fact.fieldValue)}
+                          </span>
+                          <StatusBadge tone={fact.confidence >= 0.9 ? 'info' : 'warning'}>
+                            <span className="tabular-nums">Confidence: {(fact.confidence * 100).toFixed(0)}%</span>
+                          </StatusBadge>
+                        </div>
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                          {meta.meaning}
+                          {sourceDoc ? ` · From "${sourceDoc.originalName}"` : ''}
+                          {engineLabel ? ` (${engineLabel})` : ''}
+                        </p>
+                      </>
+                    )}
+                    {fact.sourceSnippet && (
+                      <span className="block break-words font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                        Matched text: &quot;{fact.sourceSnippet}&quot;
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {isEditing ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleConfirmExtractedFact(fact, {
+                              fieldName: editFieldName,
+                              amount: editAmount,
+                            })
+                          }
+                          disabled={confirmingId === fact.id}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                        >
+                          <Check className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600" aria-hidden="true" />
+                          <span>{confirmingId === fact.id ? 'Confirming...' : 'Save & Confirm'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelEditExtractedFact}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Cancel</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEditExtractedFact(fact)}
+                          disabled={confirmingId === fact.id || dismissingId === fact.id}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissExtractedFact(fact)}
+                          disabled={confirmingId === fact.id || dismissingId === fact.id}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{dismissingId === fact.id ? 'Dismissing...' : 'Dismiss'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmExtractedFact(fact)}
+                          disabled={confirmingId === fact.id || dismissingId === fact.id}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-zinc-800 active:scale-[0.98] disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                        >
+                          <Check className="h-3.5 w-3.5 text-emerald-400 dark:text-emerald-600" aria-hidden="true" />
+                          <span>{confirmingId === fact.id ? 'Confirming...' : 'Confirm Figure into Return'}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -683,11 +880,21 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                         <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                          {doc.documentType.replace(/_/g, ' ')}
+                          {formatDocumentTypeLabel(doc.documentType)}
                         </span>
                         {doc.ocrRequired && <StatusBadge tone="warning">Needs OCR</StatusBadge>}
                       </div>
                     </div>
+                    {formatExtractionEngineLabel(doc.modelUsed, doc.extractionSource) && (
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        Reader: {formatExtractionEngineLabel(doc.modelUsed, doc.extractionSource)}
+                      </p>
+                    )}
+                    {doc.rejectedFields && doc.rejectedFields.length > 0 && (
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        Ignored unrecognized fields: {doc.rejectedFields.join(', ')}
+                      </p>
+                    )}
                     {doc.ocrRequired && doc.extractionReason && (
                       <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/35 dark:text-amber-200">
                         {doc.extractionReason}
@@ -772,7 +979,7 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
                         <td className="px-6 py-3.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                              {doc.documentType.replace(/_/g, ' ')}
+                              {formatDocumentTypeLabel(doc.documentType)}
                             </span>
                             {doc.ocrRequired && (
                               <span className="inline-flex items-center gap-1 align-middle">
@@ -781,6 +988,16 @@ Salarie: Resident Taxpayer (Matricule: 1985010199999)
                               </span>
                             )}
                           </div>
+                          {formatExtractionEngineLabel(doc.modelUsed, doc.extractionSource) && (
+                            <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                              Reader: {formatExtractionEngineLabel(doc.modelUsed, doc.extractionSource)}
+                            </p>
+                          )}
+                          {doc.rejectedFields && doc.rejectedFields.length > 0 && (
+                            <p className="mt-1 max-w-xs text-[11px] leading-snug text-amber-800 dark:text-amber-300/90">
+                              Ignored unrecognized fields: {doc.rejectedFields.join(', ')}
+                            </p>
+                          )}
                           {doc.ocrRequired && doc.extractionReason && (
                             <p className="mt-1 max-w-xs text-[11px] leading-snug text-amber-800 dark:text-amber-300/90">
                               {doc.extractionReason}

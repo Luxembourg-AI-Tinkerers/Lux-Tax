@@ -223,12 +223,16 @@ export function parseBulletinTextDeterministically(rawText: string): ParsedBulle
 }
 
 function extractJsonObject(content: string): Record<string, unknown> | null {
-  const start = content.indexOf('{');
-  const end = content.lastIndexOf('}');
+  const cleaned = content
+    .replace(/<(?:think|reasoning)>[\s\S]*?<\/(?:think|reasoning)>/gi, '')
+    .replace(/<(?:think|reasoning)>[\s\S]*$/gi, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
 
   try {
-    const parsed: unknown = JSON.parse(content.slice(start, end + 1));
+    const parsed: unknown = JSON.parse(cleaned.slice(start, end + 1));
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
@@ -414,7 +418,9 @@ export class BulletinExtractorService {
         const content = await this.modelInvoker({
           model,
           prompt: params.prompt,
-          ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
+          ...(params.images && params.images.length > 0
+            ? { images: params.images, imageDetail: 'high' as const }
+            : {}),
           timeoutMs: params.timeoutMs,
           jsonSchema: BULLETIN_EXTRACTION_JSON_SCHEMA,
         });

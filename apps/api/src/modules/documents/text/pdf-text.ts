@@ -44,6 +44,10 @@ export interface PdfTextResult {
   fontsWithCMap: number;
   /** Fonts that fell back to WinAnsi / Latin-1. */
   fontsWithoutCMap: number;
+  /** Composite 2-byte glyphs that decoded via a CMap. */
+  mappedGlyphs?: number;
+  /** Composite 2-byte glyphs silently dropped because no CMap entry existed. */
+  unmappedGlyphs?: number;
 }
 
 /** Heuristic verdict on whether a text layer is worth feeding to the parser. */
@@ -449,14 +453,25 @@ function buildXObjectRefs(
 }
 
 /** Decodes the bytes of one PDF string using the active font. */
-function decodeTextString(bytes: Buffer, font: FontInfo): string {
+function decodeTextString(
+  bytes: Buffer,
+  font: FontInfo,
+  glyphStats?: { mappedGlyphs: number; unmappedGlyphs: number },
+): string {
   let out = '';
 
   if (font.bytesPerCode === 2) {
     for (let i = 0; i + 1 < bytes.length; i += 2) {
       const code = (bytes[i] << 8) | bytes[i + 1];
       const mapped = font.map.get(code);
-      out += mapped ?? (code < 0x20 ? ' ' : '');
+      if (mapped !== undefined) {
+        out += mapped;
+        if (glyphStats) glyphStats.mappedGlyphs += 1;
+      } else if (code < 0x20) {
+        out += ' ';
+      } else if (glyphStats) {
+        glyphStats.unmappedGlyphs += 1;
+      }
     }
     return out;
   }
@@ -464,6 +479,7 @@ function decodeTextString(bytes: Buffer, font: FontInfo): string {
   for (const byte of bytes) {
     const mapped = font.map.get(byte);
     out += mapped ?? decodeWinAnsiByte(byte);
+    if (glyphStats && byte >= 0x20) glyphStats.mappedGlyphs += 1;
   }
   return out;
 }
@@ -479,35 +495,200 @@ interface Operand {
   bytes?: Buffer;
 }
 
+type Matrix6 = [number, number, number, number, number, number];
+
+interface PositionedRun {
+  readonly x: number;
+  readonly y: number;
+  readonly fontSize: number;
+  text: string;
+  readonly seq: number;
+}
+
 interface ContentWalkContext {
   readonly objects: Map<number, PdfObject>;
   readonly xObjects: Map<string, number>;
   readonly visitedForms: Set<number>;
   readonly depth: number;
-  readonly counters: { streamsDecoded: number; streamsSkipped: number };
+  readonly counters: {
+    streamsDecoded: number;
+    streamsSkipped: number;
+    mappedGlyphs: number;
+    unmappedGlyphs: number;
+  };
+  readonly initialCtm?: Matrix6;
+}
+
+function multiplyMatrix(a: Matrix6, b: Matrix6): Matrix6 {
+  return [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+}
+
+function parseFormMatrix(formBody: string): Matrix6 | null {
+  const match = /\/Matrix\s*\[\s*([-+.\d]+)\s+([-+.\d]+)\s+([-+.\d]+)\s+([-+.\d]+)\s+([-+.\d]+)\s+([-+.\d]+)\s*\]/.exec(
+    formBody,
+  );
+  if (!match) return null;
+  const nums = match.slice(1, 7).map(Number);
+  return nums.every(Number.isFinite) ? (nums as Matrix6) : null;
+}
+
+function estimateRunWidth(text: string, fontSize: number): number {
+  let width = 0;
+  for (const ch of text) {
+    if (ch === ' ') width += 0.28;
+    else if (/[ilI.,:;!'’|]/.test(ch)) width += 0.28;
+    else if (/[MWm@]/.test(ch)) width += 0.78;
+    else if (/\d/.test(ch)) width += 0.54;
+    else width += 0.50;
+  }
+  return width * fontSize;
+}
+
+/**
+ * Reassembles positioned text runs into reading-order lines: same visual row
+ * (`|dy|` within baseline tolerance) stays on one line sorted left-to-right so
+ * multi-column PDF tables keep labels attached to their Euro amounts.
+ */
+function assemblePositionedRuns(runs: readonly PositionedRun[], hasCoordinates: boolean): string {
+  const nonEmpty = runs.filter((run) => run.text.length > 0);
+  if (nonEmpty.length === 0) return '';
+
+  if (!hasCoordinates) {
+    return nonEmpty.map((run) => run.text).join('\n');
+  }
+
+  interface RowBucket {
+    y: number;
+    fontSize: number;
+    items: PositionedRun[];
+  }
+
+  const rows: RowBucket[] = [];
+  for (const run of nonEmpty) {
+    const tol = Math.max(3, Math.min(12, run.fontSize * 0.45));
+    let target: RowBucket | null = null;
+    for (const row of rows) {
+      if (Math.abs(row.y - run.y) <= Math.max(tol, row.fontSize * 0.45)) {
+        target = row;
+        break;
+      }
+    }
+    if (target) {
+      target.items.push(run);
+    } else {
+      rows.push({ y: run.y, fontSize: run.fontSize, items: [run] });
+    }
+  }
+
+  rows.sort((a, b) => b.y - a.y);
+
+  const lines: string[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => (Math.abs(a.x - b.x) > 0.5 ? a.x - b.x : a.seq - b.seq));
+    let line = '';
+    let prevEnd = -Infinity;
+    let prevRun: PositionedRun | null = null;
+
+    for (const item of row.items) {
+      // Skip faux-bold overprint duplicates drawn at virtually identical coordinates.
+      if (
+        prevRun &&
+        prevRun.text === item.text &&
+        Math.abs(item.x - prevRun.x) <= 1.2 &&
+        Math.abs(item.y - prevRun.y) <= 1.2
+      ) {
+        continue;
+      }
+
+      if (line.length > 0 && prevRun) {
+        const gap = item.x - prevEnd;
+        const spaceThreshold = Math.max(1.5, Math.min(prevRun.fontSize, item.fontSize) * 0.2);
+        const alreadySpaced = /\s$/.test(line) || /^\s/.test(item.text);
+        if (!alreadySpaced && gap > spaceThreshold) {
+          line += ' ';
+        }
+      }
+
+      line += item.text;
+      prevEnd = item.x + estimateRunWidth(item.text, item.fontSize);
+      prevRun = item;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed) lines.push(trimmed);
+  }
+
+  return lines.join('\n');
 }
 
 /**
  * Walks a content stream (and any `/Subtype /Form` XObjects it invokes via `Do`)
- * and returns the text it paints.
+ * and returns positioned text runs so multi-column rows stay intact.
  */
-function extractContentText(
+function collectContentRuns(
   content: string,
   fonts: FontTable,
-  ctx?: ContentWalkContext,
-): string {
-  let out = '';
+  ctx: ContentWalkContext | undefined,
+  runs: PositionedRun[],
+  state: { seq: number; hasCoordinates: boolean },
+): void {
   let currentFont: FontInfo = EMPTY_FONT;
+  let fontSize = 11;
+  let leading = 14;
+  let ctm: Matrix6 = ctx?.initialCtm ? [...ctx.initialCtm] : [1, 0, 0, 1, 0, 0];
+  const ctmStack: Matrix6[] = [];
+  let tm: Matrix6 = [1, 0, 0, 1, 0, 0];
+  let tlm: Matrix6 = [1, 0, 0, 1, 0, 0];
+  let currentRun: PositionedRun | null = null;
   const operands: Operand[] = [];
   let i = 0;
 
-  const newline = (): void => {
-    if (out.length > 0 && !out.endsWith('\n')) out += '\n';
+  const numericOperands = (): number[] =>
+    operands.filter((op) => op.kind === 'number').map((op) => Number(op.text));
+
+  const currentPosition = (): { x: number; y: number; effSize: number } => {
+    const combined = multiplyMatrix(tm, ctm);
+    const scaleY = Math.hypot(combined[2], combined[3]);
+    const scaleX = Math.hypot(combined[0], combined[1]);
+    const scale = scaleY > 0.01 ? scaleY : scaleX > 0.01 ? scaleX : 1;
+    const effSize = Math.max(4, Math.min(72, fontSize * scale));
+    return { x: combined[4], y: combined[5], effSize };
+  };
+
+  const emitText = (decoded: string): void => {
+    if (!decoded) return;
+    if (currentRun) {
+      currentRun.text += decoded;
+      return;
+    }
+    const { x, y, effSize } = currentPosition();
+    currentRun = { x, y, fontSize: effSize, text: decoded, seq: state.seq++ };
+    runs.push(currentRun);
+  };
+
+  const breakRun = (): void => {
+    currentRun = null;
   };
 
   const showString = (bytes: Buffer | undefined): void => {
     if (!bytes) return;
-    out += decodeTextString(bytes, currentFont);
+    emitText(decodeTextString(bytes, currentFont, ctx?.counters));
+  };
+
+  const moveTextLine = (tx: number, ty: number): void => {
+    tlm = multiplyMatrix([1, 0, 0, 1, tx, ty], tlm);
+    tm = [...tlm];
+    if (tx !== 0 || ty !== 0) {
+      state.hasCoordinates = true;
+    }
+    breakRun();
   };
 
   while (i < content.length) {
@@ -579,17 +760,101 @@ function extractContentText(
     i = j;
 
     switch (operator) {
+      case 'q': {
+        ctmStack.push([...ctm]);
+        break;
+      }
+      case 'Q': {
+        const popped = ctmStack.pop();
+        if (popped) ctm = popped;
+        break;
+      }
+      case 'cm': {
+        const nums = numericOperands();
+        if (nums.length >= 6) {
+          const m = nums.slice(-6) as Matrix6;
+          if (m.every(Number.isFinite)) {
+            ctm = multiplyMatrix(m, ctm);
+          }
+        }
+        break;
+      }
+      case 'BT': {
+        tm = [1, 0, 0, 1, 0, 0];
+        tlm = [1, 0, 0, 1, 0, 0];
+        breakRun();
+        break;
+      }
+      case 'ET': {
+        breakRun();
+        break;
+      }
       case 'Tf': {
         const name = [...operands]
           .reverse()
           .find((operand) => operand.kind === 'name' && operand.text !== '[' && operand.text !== ']');
         currentFont = (name && fonts.get(name.text)) || EMPTY_FONT;
+        const nums = numericOperands();
+        const lastSize = nums[nums.length - 1];
+        if (Number.isFinite(lastSize) && lastSize > 0) {
+          fontSize = lastSize;
+        }
+        break;
+      }
+      case 'TL': {
+        const nums = numericOperands();
+        const val = nums[nums.length - 1];
+        if (Number.isFinite(val)) leading = val;
+        break;
+      }
+      case 'Tm': {
+        const nums = numericOperands();
+        if (nums.length >= 6) {
+          const m = nums.slice(-6) as Matrix6;
+          if (m.every(Number.isFinite)) {
+            tm = [...m];
+            tlm = [...m];
+            state.hasCoordinates = true;
+          }
+        }
+        breakRun();
+        break;
+      }
+      case 'Td': {
+        const nums = numericOperands();
+        if (nums.length >= 2) {
+          const tx = nums[nums.length - 2];
+          const ty = nums[nums.length - 1];
+          if (Number.isFinite(tx) && Number.isFinite(ty)) {
+            moveTextLine(tx, ty);
+          }
+        } else {
+          breakRun();
+        }
+        break;
+      }
+      case 'TD': {
+        const nums = numericOperands();
+        if (nums.length >= 2) {
+          const tx = nums[nums.length - 2];
+          const ty = nums[nums.length - 1];
+          if (Number.isFinite(tx) && Number.isFinite(ty)) {
+            leading = -ty;
+            moveTextLine(tx, ty);
+          }
+        } else {
+          breakRun();
+        }
+        break;
+      }
+      case 'T*': {
+        moveTextLine(0, -leading);
         break;
       }
       case 'Tj':
       case "'":
       case '"': {
-        if (operator !== 'Tj') newline();
+        if (operator !== 'Tj') moveTextLine(0, -leading);
         const string = [...operands].reverse().find((operand) => operand.kind === 'string');
         showString(string?.bytes);
         break;
@@ -597,7 +862,7 @@ function extractContentText(
       case 'TJ': {
         for (const operand of operands) {
           if (operand.kind !== 'string') {
-            if (operand.kind === 'number' && Number(operand.text) < -200) out += ' ';
+            if (operand.kind === 'number' && Number(operand.text) < -180) emitText(' ');
             continue;
           }
           showString(operand.bytes);
@@ -629,18 +894,24 @@ function extractContentText(
                 }
                 const nextVisited = new Set(ctx.visitedForms);
                 nextVisited.add(objNum);
-                const nestedText = extractContentText(decoded.toString('latin1'), formFonts, {
-                  objects: ctx.objects,
-                  xObjects: formXObjects,
-                  visitedForms: nextVisited,
-                  depth: ctx.depth + 1,
-                  counters: ctx.counters,
-                });
-                if (nestedText.trim()) {
-                  newline();
-                  out += nestedText;
-                  newline();
-                }
+                const formMatrix = parseFormMatrix(formObj.body);
+                const nestedCtm = formMatrix ? multiplyMatrix(formMatrix, ctm) : [...ctm] as Matrix6;
+                breakRun();
+                collectContentRuns(
+                  decoded.toString('latin1'),
+                  formFonts,
+                  {
+                    objects: ctx.objects,
+                    xObjects: formXObjects,
+                    visitedForms: nextVisited,
+                    depth: ctx.depth + 1,
+                    counters: ctx.counters,
+                    initialCtm: nestedCtm,
+                  },
+                  runs,
+                  state,
+                );
+                breakRun();
               } else {
                 ctx.counters.streamsSkipped += 1;
               }
@@ -649,23 +920,12 @@ function extractContentText(
         }
         break;
       }
-      case 'Td':
-      case 'TD':
-      case 'T*':
-      case 'Tm':
-        newline();
-        break;
-      case 'ET':
-        newline();
-        break;
       default:
         break;
     }
 
     operands.length = 0;
   }
-
-  return out;
 }
 
 /** Normalises the raw extraction: CRLF, collapsed runs of spaces, no empty lines. */
@@ -818,7 +1078,7 @@ export function extractPdfText(buffer: Buffer): PdfTextResult {
   indexObjectStreams(objects);
   const pageNumbers = collectPageNumbers(objects);
   const pages: string[] = [];
-  const counters = { streamsDecoded: 0, streamsSkipped: 0 };
+  const counters = { streamsDecoded: 0, streamsSkipped: 0, mappedGlyphs: 0, unmappedGlyphs: 0 };
   let fontsWithCMap = 0;
   let fontsWithoutCMap = 0;
 
@@ -834,7 +1094,8 @@ export function extractPdfText(buffer: Buffer): PdfTextResult {
       else fontsWithoutCMap += 1;
     }
 
-    let pageText = '';
+    const pageRuns: PositionedRun[] = [];
+    const runState = { seq: 0, hasCoordinates: false };
     for (const streamObjectBody of pageContentStreams(objects, page.body)) {
       const decoded = decodeStream(streamObjectBody, objects);
       if (!decoded) {
@@ -842,16 +1103,22 @@ export function extractPdfText(buffer: Buffer): PdfTextResult {
         continue;
       }
       counters.streamsDecoded += 1;
-      pageText += extractContentText(decoded.toString('latin1'), fonts, {
-        objects,
-        xObjects,
-        visitedForms: new Set(),
-        depth: 0,
-        counters,
-      });
+      collectContentRuns(
+        decoded.toString('latin1'),
+        fonts,
+        {
+          objects,
+          xObjects,
+          visitedForms: new Set(),
+          depth: 0,
+          counters,
+        },
+        pageRuns,
+        runState,
+      );
     }
 
-    pages.push(normaliseText(pageText));
+    pages.push(normaliseText(assemblePositionedRuns(pageRuns, runState.hasCoordinates)));
   }
 
   const formLines = extractAcroFormLines(objects);
@@ -869,6 +1136,8 @@ export function extractPdfText(buffer: Buffer): PdfTextResult {
     streamsSkipped: counters.streamsSkipped,
     fontsWithCMap,
     fontsWithoutCMap,
+    mappedGlyphs: counters.mappedGlyphs,
+    unmappedGlyphs: counters.unmappedGlyphs,
   };
 }
 

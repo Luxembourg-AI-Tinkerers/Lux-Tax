@@ -113,12 +113,14 @@ export class ReceiptAiVisionService {
     fileName: string,
     mimeType: string,
     hint: DocumentType | null = null,
+    options: { readonly preferAiModel?: boolean } = {},
   ): Promise<ReceiptAiExtractionResult> {
+    const preferAiModel = options.preferAiModel === true;
     const documentText = readDocumentText(fileBuffer, mimeType);
 
     if (!documentText.needsOcr) {
       const parsed = this.extractLocally(documentText.text, fileName, documentText.source);
-      if (parsed.fields.length > 0 && parsed.documentType !== DocumentType.UNKNOWN) {
+      if (this.shouldTrustDeterministicWithoutAi(parsed, hint, preferAiModel)) {
         return { ...parsed, pageCount: documentText.pageCount, textCharacters: documentText.detail.characters };
       }
 
@@ -129,14 +131,14 @@ export class ReceiptAiVisionService {
         parsed.documentType,
         documentText.source,
       );
-      if (textModel) {
+      if (textModel && (textModel.fields.length > 0 || parsed.fields.length === 0)) {
         return { ...textModel, pageCount: documentText.pageCount, textCharacters: documentText.detail.characters };
       }
 
       // Hybrid PDF fallback: some scanned PDFs carry a short text header/footer
       // (>40 chars) with zero extractable figures while the actual amounts sit in
       // an embedded page image. Only runs when page images exist (never vector PDFs).
-      if (mimeType === 'application/pdf' && parsed.fields.length === 0) {
+      if (mimeType === 'application/pdf' && (parsed.fields.length === 0 || preferAiModel)) {
         const embeddedImages = extractPdfPageImages(fileBuffer);
         if (embeddedImages.length > 0) {
           const effectiveHint =
@@ -153,13 +155,15 @@ export class ReceiptAiVisionService {
               textCharacters: documentText.detail.characters,
             };
           }
-          const hybridOcr = await this.tryOcr(fileBuffer, fileName, mimeType, effectiveHint);
-          if (hybridOcr && !hybridOcr.needsOcr && hybridOcr.fields.length > 0) {
-            return {
-              ...hybridOcr,
-              pageCount: documentText.pageCount,
-              textCharacters: hybridOcr.textCharacters,
-            };
+          if (parsed.fields.length === 0) {
+            const hybridOcr = await this.tryOcr(fileBuffer, fileName, mimeType, effectiveHint, preferAiModel);
+            if (hybridOcr && !hybridOcr.needsOcr && hybridOcr.fields.length > 0) {
+              return {
+                ...hybridOcr,
+                pageCount: documentText.pageCount,
+                textCharacters: hybridOcr.textCharacters,
+              };
+            }
           }
         }
       }
@@ -182,7 +186,7 @@ export class ReceiptAiVisionService {
       };
     }
 
-    const ocr = await this.tryOcr(fileBuffer, fileName, mimeType, hint);
+    const ocr = await this.tryOcr(fileBuffer, fileName, mimeType, hint, preferAiModel);
     if (ocr && !ocr.needsOcr) {
       return { ...ocr, pageCount: documentText.pageCount, textCharacters: ocr.textCharacters };
     }
@@ -361,7 +365,9 @@ export class ReceiptAiVisionService {
             const content = await this.modelInvoker({
               model,
               prompt: params.prompt,
-              ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
+              ...(params.images && params.images.length > 0
+                ? { images: params.images, imageDetail: 'high' as const }
+                : {}),
               ...(params.document && (!params.images || params.images.length === 0)
                 ? { document: params.document }
                 : {}),
@@ -508,6 +514,7 @@ export class ReceiptAiVisionService {
     fileName: string,
     mimeType: string,
     hint: DocumentType | null,
+    preferAiModel = false,
   ): Promise<Omit<ReceiptAiExtractionResult, 'pageCount'> | null> {
     const pageImages = this.pageImagesFor(fileBuffer, mimeType);
     if (pageImages.length === 0) return null;
@@ -553,13 +560,35 @@ export class ReceiptAiVisionService {
 
     const text = texts.join('\n');
     const parsed = this.extractLocally(text, fileName, 'OCR');
-    if (parsed.fields.length === 0 || parsed.documentType === DocumentType.UNKNOWN) {
+    if (!this.shouldTrustDeterministicWithoutAi(parsed, hint, preferAiModel)) {
       const textModel = await this.tryTextModels(text, fileName, hint, parsed.documentType, 'OCR');
-      if (textModel) {
+      if (textModel && (textModel.fields.length > 0 || parsed.fields.length === 0)) {
         return { ...textModel, textCharacters: text.length };
       }
     }
     return { ...parsed, textCharacters: text.length, rejectedFields: [] };
+  }
+
+  /**
+   * Decides whether the deterministic rule parser result is authoritative enough
+   * to skip calling a configured HTTP TEXT model.
+   *
+   * Only explicit multi-field official form-code / AcroForm matches (e.g.
+   * Modèle 160 codes 101/103/105 or TOTREM/COTDED/IMPRET) bypass a configured
+   * AI model — preventing heuristic single-number regex grabs from hijacking
+   * documents when the user has loaded an AI model. When no HTTP model is
+   * configured, `tryTextModels()` returns null in <1ms and the caller falls back
+   * to `parsed` cleanly.
+   */
+  private shouldTrustDeterministicWithoutAi(
+    parsed: DeterministicExtractionResult,
+    hint: DocumentType | null,
+    preferAiModel: boolean,
+  ): boolean {
+    if (preferAiModel) return false;
+    if (parsed.fields.length === 0 || parsed.documentType === DocumentType.UNKNOWN) return false;
+    if (hint && hint !== DocumentType.UNKNOWN && hint !== parsed.documentType) return false;
+    return parsed.structuredCodeMatch === true;
   }
 
   private pageImagesFor(fileBuffer: Buffer, mimeType: string): PdfPageImage[] {

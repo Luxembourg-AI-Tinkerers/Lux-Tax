@@ -176,33 +176,64 @@ export class TesseractCliOcrEngine implements OcrEngine {
     try {
       writeFileSync(inputPath, image);
 
-      const { code, stderr } = await runner(
-        resolvedBinary.path,
-        [inputPath, outputBase, '-l', languages, '--psm', psm],
-        { timeoutMs },
-      );
+      const runPass = async (
+        passPsm: string,
+        passBase: string,
+      ): Promise<{ ok: true; text: string } | { ok: false; status: 'FAILED' | 'EMPTY'; reason: string }> => {
+        const { code, stderr } = await runner(
+          resolvedBinary.path!,
+          [inputPath, passBase, '-l', languages, '--psm', passPsm],
+          { timeoutMs },
+        );
 
-      if (code !== 0) {
-        return {
-          status: 'FAILED',
-          text: '',
-          engine: this.name,
-          reason: `OCR failed (exit ${code}): ${stderr.trim().slice(0, 200)}`,
-        };
+        if (code !== 0) {
+          return {
+            ok: false,
+            status: 'FAILED',
+            reason: `OCR failed (exit ${code}): ${stderr.trim().slice(0, 200)}`,
+          };
+        }
+
+        const outputPath = `${passBase}.txt`;
+        if (!existsSync(outputPath)) {
+          return {
+            ok: false,
+            status: 'FAILED',
+            reason: 'OCR produced no output file.',
+          };
+        }
+
+        const text = normaliseOcrText(readFileSync(outputPath, 'utf8'));
+        if (text === '') {
+          return {
+            ok: false,
+            status: 'EMPTY',
+            reason: 'The OCR engine found no readable text in this image.',
+          };
+        }
+
+        return { ok: true, text };
+      };
+
+      const first = await runPass(psm, outputBase);
+      if (!first.ok && first.status === 'FAILED') {
+        return { status: 'FAILED', text: '', engine: this.name, reason: first.reason };
       }
 
-      const outputPath = `${outputBase}.txt`;
-      if (!existsSync(outputPath)) {
-        return {
-          status: 'FAILED',
-          text: '',
-          engine: this.name,
-          reason: 'OCR produced no output file.',
-        };
+      let bestText = first.ok ? first.text : '';
+      const nonSpaceLen = bestText.replace(/\s+/g, '').length;
+      const shouldRetryAutoLayout =
+        psm !== '3' &&
+        (bestText === '' || (nonSpaceLen < 20 && !/\d/.test(bestText)));
+
+      if (shouldRetryAutoLayout) {
+        const retry = await runPass('3', `${outputBase}-psm3`);
+        if (retry.ok && retry.text.replace(/\s+/g, '').length > nonSpaceLen) {
+          bestText = retry.text;
+        }
       }
 
-      const text = normaliseOcrText(readFileSync(outputPath, 'utf8'));
-      if (text === '') {
+      if (bestText === '') {
         return {
           status: 'EMPTY',
           text: '',
@@ -211,7 +242,7 @@ export class TesseractCliOcrEngine implements OcrEngine {
         };
       }
 
-      return { status: 'TEXT', text, engine: this.name, reason: null };
+      return { status: 'TEXT', text: bestText, engine: this.name, reason: null };
     } catch (error) {
       return {
         status: 'FAILED',
@@ -236,7 +267,13 @@ export function normaliseOcrText(raw: string): string {
     // blank line the field parser does not want between two sections.
     .replace(/\n?\f\n?/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .map((line) =>
+      line
+        // Strip isolated vertical table-border artifacts ("| 13950.00 |") that OCR emits
+        .replace(/(?:^|\s)[|¦](?=\s|$)/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .trim(),
+    )
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

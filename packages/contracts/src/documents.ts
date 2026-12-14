@@ -25,6 +25,8 @@ export interface DocumentDto {
   extractionReason?: string | null;
   /** Which parser, OCR engine, or AI model handled the latest extraction pass. */
   modelUsed?: string | null;
+  /** Model-returned field names that could not be mapped to a Luxembourg tax field. */
+  rejectedFields?: readonly string[];
   createdAt: string;
   updatedAt: string;
 }

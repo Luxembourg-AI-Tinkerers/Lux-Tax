@@ -233,6 +233,7 @@ export class DocumentsService {
       extractionSource: extractionResult.source,
       extractionReason: extractionResult.reason,
       modelUsed: extractionResult.modelUsed,
+      rejectedFields: extractionResult.rejectedFields,
       createdAt: document.createdAt.toISOString(),
       updatedAt: document.updatedAt.toISOString(),
     };
@@ -283,8 +284,11 @@ export class DocumentsService {
 
     return docs.map((doc) => {
       const latestRaw = (doc.extractions?.[0]?.rawJson ?? null) as
-        | { reason?: unknown; modelUsed?: unknown }
+        | { reason?: unknown; modelUsed?: unknown; rejectedFields?: unknown }
         | null;
+      const rejectedFields = Array.isArray(latestRaw?.rejectedFields)
+        ? latestRaw.rejectedFields.filter((item): item is string => typeof item === 'string')
+        : [];
       return {
         id: doc.id,
         workspaceId: doc.workspaceId,
@@ -306,6 +310,7 @@ export class DocumentsService {
         extractionSource: doc.extractionSource,
         extractionReason: typeof latestRaw?.reason === 'string' ? latestRaw.reason : null,
         modelUsed: typeof latestRaw?.modelUsed === 'string' ? latestRaw.modelUsed : null,
+        rejectedFields,
         createdAt: doc.createdAt.toISOString(),
         updatedAt: doc.updatedAt.toISOString(),
       };
@@ -327,6 +332,7 @@ export class DocumentsService {
     documentId: string,
     userId: string,
     ipAddress?: string,
+    options: { readonly documentType?: DocumentType; readonly preferAiModel?: boolean } = {},
   ): Promise<DocumentDto> {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
@@ -347,16 +353,23 @@ export class DocumentsService {
     }
 
     const fileBuffer = fs.readFileSync(resolvedPath);
-    const existingHint =
-      document.documentType && document.documentType !== DocumentType.UNKNOWN
-        ? (document.documentType as DocumentType)
+    // Only pass an explicit user-selected type as hint; never lock in an earlier
+    // auto-guessed misclassification when the user clicks Re-scan.
+    const explicitHint =
+      options.documentType && options.documentType !== DocumentType.UNKNOWN
+        ? options.documentType
         : null;
     const extraction = await this.receiptAiVisionService.processReceiptOrDocument(
       fileBuffer,
       document.originalName,
       document.mimeType,
-      existingHint,
+      explicitHint,
+      { preferAiModel: options.preferAiModel ?? true },
     );
+
+    const resolvedDocType =
+      explicitHint ??
+      (extraction.documentType !== DocumentType.UNKNOWN ? extraction.documentType : document.documentType);
 
     // A figure the user already confirmed must not come back as a candidate: the
     // engine sums confirmed facts, so confirming it twice would double the income
@@ -396,8 +409,7 @@ export class DocumentsService {
       await transaction.document.update({
         where: { id: document.id },
         data: {
-          documentType:
-            extraction.documentType !== DocumentType.UNKNOWN ? extraction.documentType : document.documentType,
+          documentType: resolvedDocType,
           status: extraction.needsOcr ? DocumentStatus.NEEDS_OCR : DocumentStatus.EXTRACTED,
           pageCount: extraction.pageCount > 0 ? extraction.pageCount : document.pageCount,
           extractionSource: extraction.source,
@@ -469,6 +481,7 @@ export class DocumentsService {
       extractionSource: extraction.source,
       extractionReason: extraction.reason,
       modelUsed: extraction.modelUsed,
+      rejectedFields: extraction.rejectedFields,
       createdAt: refreshed.createdAt.toISOString(),
       updatedAt: refreshed.updatedAt.toISOString(),
     };

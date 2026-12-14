@@ -15,6 +15,7 @@ import {
   AuditEventDto,
   AuditFilterDto,
   DocumentDto,
+  DocumentType,
   UploadDocumentRequestDto,
   DocumentVisibility,
   ExtractedFactDto,
@@ -297,11 +298,20 @@ export class LuxTaxApiClient {
     );
   }
 
-  /** Reads a stored document again, for example after an OCR model was added. */
-  async reextractDocument(workspaceId: string, documentId: string) {
+  /** Reads a stored document again, optionally with a corrected document type or preferring the AI model. */
+  async reextractDocument(
+    workspaceId: string,
+    documentId: string,
+    options?: { documentType?: DocumentType; preferAiModel?: boolean },
+  ) {
     return this.request<DocumentDto>(
       `/api/workspaces/${workspaceId}/documents/${documentId}/reextract`,
-      { method: 'POST' }
+      options
+        ? {
+            method: 'POST',
+            body: JSON.stringify(options),
+          }
+        : { method: 'POST' },
     );
   }
 
@@ -389,6 +399,15 @@ export class LuxTaxApiClient {
       method: 'PATCH',
       body: JSON.stringify(body),
     });
+  }
+
+  async dismissExtractedFact(workspaceId: string, factId: string) {
+    return this.request<{ success: boolean }>(
+      `/api/workspaces/${workspaceId}/facts/extracted/${factId}`,
+      {
+        method: 'DELETE',
+      },
+    );
   }
 
   async deleteFact(workspaceId: string, factId: string) {

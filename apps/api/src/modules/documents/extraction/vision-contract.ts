@@ -37,67 +37,177 @@ export const EXTRACTION_FIELD_NAMES: readonly string[] = [
 
 const FIELD_NAMES = new Set(EXTRACTION_FIELD_NAMES);
 
-/** Normalized snake_case / lowercase / French aliases accepted into canonical engine keys. */
+/** Normalized snake_case / lowercase / French / German aliases accepted into canonical engine keys. */
 const FIELD_NAME_ALIASES: Readonly<Record<string, string>> = {
   grosssalary: 'grossSalary',
   gross_salary: 'grossSalary',
+  annual_gross_salary: 'grossSalary',
   remuneration_brute: 'grossSalary',
+  remunerations_brutes: 'grossSalary',
   revenu_brut: 'grossSalary',
   salaire_brut: 'grossSalary',
+  bruttoarbeitslohn: 'grossSalary',
+  bruttolohn: 'grossSalary',
   socialsecurity: 'socialSecurity',
   social_security: 'socialSecurity',
+  social_security_contributions: 'socialSecurity',
   cotisations_sociales: 'socialSecurity',
+  cotisations_sociales_deductibles: 'socialSecurity',
+  sozialversicherungsbeitrage: 'socialSecurity',
   withholdingtax: 'withholdingTax',
   withholding_tax: 'withholdingTax',
+  tax_withheld: 'withholdingTax',
+  income_tax_withheld: 'withholdingTax',
   impot_retenu: 'withholdingTax',
   retenue_impot: 'withholdingTax',
+  retenue_d_impot: 'withholdingTax',
+  lohnsteuer: 'withholdingTax',
   fraisobtention: 'fraisObtention',
   frais_obtention: 'fraisObtention',
+  frais_d_obtention: 'fraisObtention',
+  frais_de_deplacement: 'fraisObtention',
+  commuting_allowance: 'fraisObtention',
   grosspension: 'grossPension',
   gross_pension: 'grossPension',
+  pension_brute: 'grossPension',
+  rente_brute: 'grossPension',
   capitalincome: 'capitalIncome',
   capital_income: 'capitalIncome',
+  bank_interest: 'capitalIncome',
+  interets_crediteurs: 'capitalIncome',
   qualifyingdividend: 'qualifyingDividend',
   qualifying_dividend: 'qualifyingDividend',
+  dividends: 'qualifyingDividend',
+  dividendes: 'qualifyingDividend',
   rentalgross: 'rentalGross',
   rental_gross: 'rentalGross',
+  rental_income: 'rentalGross',
+  revenus_locatifs: 'rentalGross',
+  loyer_annuel: 'rentalGross',
   rentalcharges: 'rentalCharges',
   rental_charges: 'rentalCharges',
+  rental_expenses: 'rentalCharges',
+  charges_locatives: 'rentalCharges',
   foreignincome: 'foreignIncome',
   foreign_income: 'foreignIncome',
+  revenus_etrangers: 'foreignIncome',
   freelancerevenue: 'freelanceRevenue',
   freelance_revenue: 'freelanceRevenue',
+  professional_revenue: 'freelanceRevenue',
+  honoraires: 'freelanceRevenue',
   businessexpense: 'businessExpense',
   business_expense: 'businessExpense',
+  frais_exploitation: 'businessExpense',
+  frais_d_exploitation: 'businessExpense',
   trainingcourseexpense: 'trainingCourseExpense',
   training_course_expense: 'trainingCourseExpense',
+  training_expense: 'trainingCourseExpense',
+  formation_continue: 'trainingCourseExpense',
   workrelatedexpense: 'workRelatedExpense',
   work_related_expense: 'workRelatedExpense',
+  frais_professionnels: 'workRelatedExpense',
   medicalexpense: 'medicalExpense',
   medical_expense: 'medicalExpense',
+  medical_bill: 'medicalExpense',
+  frais_medicaux: 'medicalExpense',
   childcareexpense: 'childcareExpense',
   childcare_expense: 'childcareExpense',
   childcare_cost: 'childcareExpense',
+  child_care: 'childcareExpense',
   creche_expense: 'childcareExpense',
   frais_de_garde: 'childcareExpense',
   participation_parentale: 'childcareExpense',
   domesticserviceexpense: 'domesticServiceExpense',
   domestic_service_expense: 'domesticServiceExpense',
+  domestic_help: 'domesticServiceExpense',
+  household_help: 'domesticServiceExpense',
+  frais_de_domesticite: 'domesticServiceExpense',
+  aide_menagere: 'domesticServiceExpense',
   donationamount: 'donationAmount',
   donation_amount: 'donationAmount',
+  charitable_donation: 'donationAmount',
+  donation: 'donationAmount',
+  don: 'donationAmount',
+  dons: 'donationAmount',
   insurancepremium: 'insurancePremium',
   insurance_premium: 'insurancePremium',
+  life_insurance: 'insurancePremium',
+  health_insurance: 'insurancePremium',
+  liability_insurance: 'insurancePremium',
+  civil_liability: 'insurancePremium',
+  responsabilite_civile: 'insurancePremium',
+  rc_privee: 'insurancePremium',
+  privathaftpflicht: 'insurancePremium',
+  prime_assurance: 'insurancePremium',
+  primes_assurance: 'insurancePremium',
   pensionsavings111bis: 'pensionSavings111bis',
   pension_savings_111bis: 'pensionSavings111bis',
+  pension_savings: 'pensionSavings111bis',
+  prevoyance_vieillesse: 'pensionSavings111bis',
+  third_pillar_pension: 'pensionSavings111bis',
   savingshousing: 'savingsHousing',
   savings_housing: 'savingsHousing',
+  home_savings: 'savingsHousing',
+  epargne_logement: 'savingsHousing',
+  bauspar: 'savingsHousing',
+  bausparvertrag: 'savingsHousing',
   lrcp: 'lrcp',
+  supplementary_pension: 'lrcp',
+  regime_complementaire_pension: 'lrcp',
+  zusatzrentenregime: 'lrcp',
   mortgageinterest: 'mortgageInterest',
   mortgage_interest: 'mortgageInterest',
+  loan_interest: 'mortgageInterest',
+  debit_interest: 'mortgageInterest',
+  home_loan_interest: 'mortgageInterest',
   interets_debiteurs: 'mortgageInterest',
+  schuldzinsen: 'mortgageInterest',
   invoiceexpense: 'invoiceExpense',
   invoice_expense: 'invoiceExpense',
+  total_amount: 'invoiceExpense',
+  total_expense: 'invoiceExpense',
 };
+
+/** Common synonyms models emit for DocumentType when structured enums are unsupported. */
+const DOCUMENT_TYPE_ALIASES: Readonly<Record<string, DocumentType>> = {
+  PAYSLIP: DocumentType.SALARY_CERTIFICATE,
+  SALARY_SLIP: DocumentType.SALARY_CERTIFICATE,
+  MODELE_160: DocumentType.SALARY_CERTIFICATE,
+  CERTIFICAT_DE_REMUNERATION: DocumentType.SALARY_CERTIFICATE,
+  CERTIFICAT_DE_REVENUS: DocumentType.SALARY_CERTIFICATE,
+  CERTIFICAT_DE_SALAIRE: DocumentType.SALARY_CERTIFICATE,
+  MODELE_170: DocumentType.PENSION_CERTIFICATE,
+  PENSION_STATEMENT: DocumentType.PENSION_CERTIFICATE,
+  INTEREST_CERTIFICATE: DocumentType.MORTGAGE_CERTIFICATE,
+  LOAN_INTEREST_CERTIFICATE: DocumentType.MORTGAGE_CERTIFICATE,
+  HOME_LOAN_STATEMENT: DocumentType.MORTGAGE_CERTIFICATE,
+  BAUSPAR_CERTIFICATE: DocumentType.INSURANCE_CERTIFICATE,
+  EPARGNE_LOGEMENT: DocumentType.INSURANCE_CERTIFICATE,
+  PENSION_SAVINGS_CERTIFICATE: DocumentType.INSURANCE_CERTIFICATE,
+  CRECHE_INVOICE: DocumentType.CHILDCARE_INVOICE,
+  CRECHE_STATEMENT: DocumentType.CHILDCARE_INVOICE,
+  CSA_STATEMENT: DocumentType.CHILDCARE_INVOICE,
+  DONATION_RECEIPT: DocumentType.DONATION_CERTIFICATE,
+  CHARITY_RECEIPT: DocumentType.DONATION_CERTIFICATE,
+  MEDICAL_RECEIPT: DocumentType.MEDICAL_INVOICE,
+  DOCTOR_INVOICE: DocumentType.MEDICAL_INVOICE,
+  PHARMACY_RECEIPT: DocumentType.MEDICAL_INVOICE,
+  TRAINING_RECEIPT: DocumentType.TRAINING_INVOICE,
+  COURSE_INVOICE: DocumentType.TRAINING_INVOICE,
+  CLIENT_INVOICE: DocumentType.FREELANCE_INVOICE,
+  INVOICE: DocumentType.RECEIPT,
+  EXPENSE_RECEIPT: DocumentType.RECEIPT,
+  BULLETIN_IMPOSITION: DocumentType.TAX_ASSESSMENT,
+};
+
+const FIELD_GLOSSARY_LINES: readonly string[] = [
+  'grossSalary=Rémunération brute/Box 101-102 (not net); socialSecurity=deductible social security/Box 103 (not dépendance); withholdingTax=Retenue impôt/Box 105 (not CIS); fraisObtention=actual work expenses>540 (not FD);',
+  'grossPension=Modèle 170 pension; capitalIncome=bank interest/RELIBI; qualifyingDividend=dividends; rentalGross=rent; rentalCharges=rental costs; foreignIncome=foreign;',
+  'freelanceRevenue=Honoraires; businessExpense=business cost; trainingCourseExpense=Formation continue; workRelatedExpense=work gear/union;',
+  'medicalExpense=patient medical share (not CNS); childcareExpense=parent crèche/CSA (not state subsidy); domesticServiceExpense=domesticité;',
+  'donationAmount=Don Art.112; insurancePremium=Art.111 vie/RC/ASRD/DKV/CMCM (not capital/dépendance); pensionSavings111bis=Prévoyance 111bis; savingsHousing=Épargne-logement/Bauspar; lrcp=LRCP pension Art.110;',
+  'mortgageInterest=Intérêts débiteurs (not loan balance); invoiceExpense=general receipt total (fallback).',
+];
 
 /** The document types a model may answer with; anything else becomes UNKNOWN. */
 const DOCUMENT_TYPES = new Set(Object.values(DocumentType).map((value) => String(value)));
@@ -132,30 +242,30 @@ function canonicalizeFieldName(rawName: string): string | null {
   return FIELD_NAME_ALIASES[normalizedKey] ?? null;
 }
 
+function canonicalizeDocumentType(rawType: string): DocumentType {
+  const normalized = rawType
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (DOCUMENT_TYPES.has(normalized)) return normalized as DocumentType;
+  return DOCUMENT_TYPE_ALIASES[normalized] ?? DocumentType.UNKNOWN;
+}
+
 function buildExtractionPromptLines(subjectLine: string, hint: DocumentType | null): string[] {
   const hintLine =
     hint && hint !== DocumentType.UNKNOWN
-      ? `The uploader says this is a ${hint}. Confirm or correct that.`
-      : 'The document type is not known in advance.';
+      ? `Hint: ${hint} (verify/correct).`
+      : 'Classify from content.';
 
   return [
-    'You read Luxembourg tax documents for a resident income tax return.',
-    `${subjectLine} ${hintLine}`,
-    '',
-    'Rules:',
-    '- Copy figures exactly as printed. Do not round, and do not compute a total that is not printed.',
-    '- If a figure is not visible, omit that field. Never guess.',
-    '- One field per amount. Use the printed amount, not a rate or a year.',
-    '- Amounts in EUR; use "." as the decimal separator and no thousands separators.',
-    '- Luxembourg "Certificat de revenus", "Certificat de salaire", "Certificat de rémunération" and "Modèle 160" are SALARY_CERTIFICATE.',
-    '- Luxembourg "Crèche", "Chèque-Service Accueil (CSA)", "Maison Relais", "Foyer de jour" and "Frais de garde" tax statements are CHILDCARE_INVOICE (extract the parent-paid contribution, not the state subsidy).',
-    '',
-    `Classify the document as exactly one of: ${[...DOCUMENT_TYPES].join(', ')}.`,
-    `Name each amount with exactly one of: ${EXTRACTION_FIELD_NAMES.join(', ')}.`,
-    '',
-    'Answer with JSON only, no prose and no code fence:',
-    '{"documentType":"SALARY_CERTIFICATE","confidence":0.95,"snippet":"the printed line you read it from",',
-    '"fields":[{"name":"grossSalary","value":"76800.00","confidence":0.95,"snippet":"101. Remuneration brute 76800.00"}]}',
+    `Extract Luxembourg Form 100 figures. ${subjectLine} ${hintLine}`,
+    'Rules: Extract ALL printed tax figures; exact digits; omit missing; Never guess. Ignore dates, years, %, phones, IBANs, caps(672), insured capital, state subsidies, loan balances. Use final total paid. EUR "." decimal. Certificat de revenus/salaire/160=SALARY_CERTIFICATE; Crèche/CSA=CHILDCARE_INVOICE.',
+    `documentType: ${[...DOCUMENT_TYPES].join(', ')}.`,
+    'Fields:',
+    ...FIELD_GLOSSARY_LINES,
+    'JSON only: {"documentType":"<type>","confidence":0.95,"snippet":"<line>","fields":[{"name":"<field>","value":"<decimal>","confidence":0.95,"snippet":"<line>"}]}',
   ];
 }
 
@@ -179,14 +289,35 @@ export function buildTextExtractionPrompt(
 
 /**
  * Normalises a printed amount to `1234.56`.
+ *
+ * Safely extracts the monetary token even when a model wraps the number with
+ * currency text, box prefixes (`"101: 76800.00"`), or parenthetical notes
+ * (`"1 234,56 EUR (2025)"`), so stray digits never glue onto the euro value.
  */
 export function normalizeAmount(raw: unknown): string | null {
   if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? raw.toFixed(2) : null;
+    return Number.isFinite(raw) ? Math.abs(raw).toFixed(2) : null;
   }
   if (typeof raw !== 'string') return null;
 
-  const trimmed = raw.replace(/[^\d.,\-+]/g, '').trim();
+  const cleaned = raw
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
+    .replace(/^\s*(?:box|case|code)?\s*\d{2,4}\s*[:.)]\s+(?=[+-]?(?:eur|€|\d))/i, '')
+    .trim();
+
+  const tokenMatches = cleaned.match(
+    /[+-]?\d{1,3}(?:[ \u00a0\u202f.,'’]\d{3})+(?:[.,]\d{1,2})?(?!\d)|[+-]?\d+[.,]\d{1,2}(?!\d)|[+-]?\d+/g,
+  );
+  if (!tokenMatches || tokenMatches.length === 0) return null;
+
+  const decimalTokens = tokenMatches.filter((token) => /[.,]\d{1,2}$/.test(token));
+  const selected =
+    decimalTokens.length > 0
+      ? decimalTokens[decimalTokens.length - 1]
+      : tokenMatches[tokenMatches.length - 1];
+
+  const trimmed = selected.replace(/[^\d.,\-+]/g, '').trim();
   if (trimmed === '' || trimmed === '-' || trimmed === '+') return null;
 
   const lastComma = trimmed.lastIndexOf(',');
@@ -227,8 +358,8 @@ export function parseVisionExtraction(content: string): VisionExtraction | null 
   const json = extractJsonObject(content);
   if (!json) return null;
 
-  const rawType = typeof json.documentType === 'string' ? json.documentType.toUpperCase() : '';
-  const documentType = DOCUMENT_TYPES.has(rawType) ? (rawType as DocumentType) : DocumentType.UNKNOWN;
+  const rawType = typeof json.documentType === 'string' ? json.documentType : '';
+  const documentType = rawType ? canonicalizeDocumentType(rawType) : DocumentType.UNKNOWN;
 
   const rawFields = Array.isArray(json.fields) ? json.fields : [];
   const rejectedFields: string[] = [];
@@ -347,7 +478,10 @@ function findBalancedJsonObjects(text: string): Record<string, unknown>[] {
  * blocks and tolerating code fences or prose containing braces.
  */
 function extractJsonObject(content: string): Record<string, unknown> | null {
-  const stripped = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const stripped = content
+    .replace(/<(?:think|reasoning)>[\s\S]*?<\/(?:think|reasoning)>/gi, '')
+    .replace(/<(?:think|reasoning)>[\s\S]*$/gi, '')
+    .trim();
   if (!stripped) return null;
 
   const direct = tryParseObject(stripped);
@@ -553,7 +687,10 @@ export const VISION_EXTRACTION_JSON_SCHEMA = {
       additionalProperties: false,
       required: ['documentType', 'confidence', 'snippet', 'fields'],
       properties: {
-        documentType: { type: 'string' },
+        documentType: {
+          type: 'string',
+          enum: [...DOCUMENT_TYPES],
+        },
         confidence: { type: 'number' },
         snippet: { type: 'string' },
         fields: {
@@ -563,7 +700,10 @@ export const VISION_EXTRACTION_JSON_SCHEMA = {
             additionalProperties: false,
             required: ['name', 'value', 'confidence', 'snippet'],
             properties: {
-              name: { type: 'string' },
+              name: {
+                type: 'string',
+                enum: [...EXTRACTION_FIELD_NAMES],
+              },
               value: { type: 'string' },
               confidence: { type: 'number' },
               snippet: { type: 'string' },

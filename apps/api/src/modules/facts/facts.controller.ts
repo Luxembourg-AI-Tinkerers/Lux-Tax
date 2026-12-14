@@ -92,6 +92,18 @@ export class FactsController {
   }
 
   @Roles(HouseholdRole.PRIMARY_FILER, HouseholdRole.CO_FILER)
+  @Delete('extracted/:factId')
+  async dismissExtractedFact(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('factId', ParseUUIDPipe) factId: string,
+    @CurrentUser('id') userId: string,
+    @Req() req: FastifyRequest,
+  ): Promise<{ success: boolean }> {
+    await this.factsService.dismissExtractedFact(workspaceId, factId, userId, req.ip);
+    return { success: true };
+  }
+
+  @Roles(HouseholdRole.PRIMARY_FILER, HouseholdRole.CO_FILER)
   @Delete(':factId')
   async deleteFact(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,

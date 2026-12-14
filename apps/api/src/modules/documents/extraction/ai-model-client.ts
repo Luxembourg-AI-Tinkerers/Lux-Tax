@@ -19,6 +19,8 @@ export interface AiInferenceRequest {
   readonly model: CallableModel;
   readonly prompt: string;
   readonly images?: readonly AiInferenceImage[];
+  /** Optional OpenAI-compatible vision detail hint ('high' preserves small document digits). */
+  readonly imageDetail?: 'auto' | 'low' | 'high';
   /** Native PDF payload used for cloud models when no page image could be extracted. */
   readonly document?: AiInferenceDocument;
   readonly timeoutMs: number;
@@ -183,6 +185,7 @@ async function invokeOpenAiCompatible(
         type: 'image_url' as const,
         image_url: {
           url: `data:${img.mimeType};base64,${img.data.toString('base64')}`,
+          ...(request.imageDetail ? { detail: request.imageDetail } : {}),
         },
       })),
     ];
@@ -209,6 +212,7 @@ async function invokeOpenAiCompatible(
   const basePayload = {
     model: request.model.modelIdentifier,
     temperature: 0,
+    max_tokens: 2048,
     messages: [{ role: 'user' as const, content: messageContent }],
   };
 
@@ -243,11 +247,17 @@ async function invokeOpenAiCompatible(
   }
 
   const json = (await response.json()) as {
-    choices?: Array<{ message?: { content?: unknown } }>;
+    choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
   };
-  const content = json?.choices?.[0]?.message?.content;
-  if (typeof content === 'string') return content;
-  return joinTextBlocks(content);
+  const message = json?.choices?.[0]?.message;
+  const content = message?.content;
+  if (typeof content === 'string' && content.trim().length > 0) return content;
+  const joined = joinTextBlocks(content);
+  if (joined && joined.trim().length > 0) return joined;
+  if (typeof message?.reasoning_content === 'string' && message.reasoning_content.trim().length > 0) {
+    return message.reasoning_content;
+  }
+  return typeof content === 'string' ? content : null;
 }
 
 /**

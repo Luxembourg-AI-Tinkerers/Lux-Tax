@@ -683,6 +683,57 @@ export class FactsService {
     });
   }
 
+  async dismissExtractedFact(
+    workspaceId: string,
+    factId: string,
+    userId: string,
+    ipAddress?: string,
+  ): Promise<void> {
+    const extracted = await this.prisma.extractedFact.findUnique({
+      where: { id: factId },
+      include: {
+        workspace: true,
+        document: {
+          select: { uploaderId: true, ownerId: true, visibility: true },
+        },
+      },
+    });
+
+    if (!extracted || extracted.workspaceId !== workspaceId) {
+      throw new NotFoundException('Extracted fact not found');
+    }
+
+    if (extracted.isConfirmed) {
+      throw new BadRequestException('Cannot dismiss an already confirmed fact; edit or delete it in Confirmed Facts');
+    }
+
+    const visibility = extracted.document.visibility as Visibility;
+    if (!canReadDocument(visibility, extracted.document.uploaderId, extracted.document.ownerId, userId)) {
+      throw new ForbiddenException('This document is a private draft of another household member');
+    }
+
+    await this.prisma.extractedFact.delete({
+      where: { id: factId },
+    });
+
+    const isPrivate = visibility === 'PRIVATE_DRAFT';
+    await this.auditService.logEvent({
+      householdId: extracted.workspace.householdId,
+      workspaceId,
+      actorId: userId,
+      eventType: AuditEventType.FACT_UPDATED,
+      entityType: 'ExtractedFact',
+      entityId: factId,
+      previousValue: isPrivate
+        ? { redacted: true }
+        : { fieldName: extracted.fieldName, fieldValue: extracted.fieldValue },
+      description: isPrivate
+        ? redactedFactAuditDescription('Deleted')
+        : `Dismissed extracted candidate "${extracted.fieldName}" (${extracted.fieldValue} EUR)`,
+      ipAddress,
+    });
+  }
+
   /**
    * Notifications are a side effect: a delivery failure must never roll back or
    * mask a fact write that already committed.

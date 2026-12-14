@@ -268,4 +268,121 @@ describe('DocumentsView — honest OCR diagnostics on Needs OCR and Re-scan', ()
 
     TestRenderer.act(() => renderer!.unmount());
   });
+
+  it('shows human-readable field meaning, source document, reader badge, inline edit before confirm, and candidate dismiss', async () => {
+    const calls: Call[] = [];
+    const doc = {
+      ...documentWith(DocumentVisibility.INCLUDED_IN_RETURN),
+      id: 'doc-creche',
+      originalName: 'Creche_CSA_2025.pdf',
+      documentType: DocumentType.CHILDCARE_INVOICE,
+      modelUsed: 'LM Studio Local Vision',
+      extractionSource: 'VISION' as const,
+      rejectedFields: ['unknownBox'],
+    };
+    const extracted = {
+      id: 'ef-1',
+      documentId: 'doc-creche',
+      workspaceId: 'ws-1',
+      fieldName: 'invoiceExpense',
+      fieldValue: '3200.00',
+      currency: 'EUR',
+      confidence: 0.82,
+      sourceSnippet: 'Participation parentale 4850.00 EUR',
+      isConfirmed: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    (globalThis as { fetch: unknown }).fetch = async (url: unknown, init: unknown) => {
+      const request = (init ?? {}) as { method?: string; body?: string };
+      const method = request.method ?? 'GET';
+      const target = String(url);
+      calls.push({ url: target, method, body: request.body ? JSON.parse(request.body) : undefined });
+
+      if (target.endsWith('/documents') && method === 'GET') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => [doc] };
+      }
+      if (target.endsWith('/facts') && method === 'GET') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => ({ extractedFacts: [extracted], confirmedFacts: [] }) };
+      }
+      if (target.endsWith('/facts/confirm') && method === 'POST') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => ({ id: 'cf-1', isIncludedInReturn: true }) };
+      }
+      if (target.endsWith('/facts/extracted/ef-1') && method === 'DELETE') {
+        return { ok: true, status: 200, statusText: 'OK', json: async () => ({ success: true }) };
+      }
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
+    };
+
+    let renderer: ReturnType<typeof TestRenderer.create> | undefined;
+    await TestRenderer.act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(DocumentsView, {
+          workspaceId: 'ws-1',
+          members: [],
+          onFactsChanged: () => {},
+        }),
+      );
+    });
+
+    const initialText = textOf(renderer!.toJSON()).join(' ');
+    assert.match(initialText, /General Receipt \/ Other Expense/);
+    assert.match(initialText, /Creche_CSA_2025\.pdf/);
+    assert.match(initialText, /LM Studio Local Vision · AI Vision/);
+    assert.match(initialText, /Ignored unrecognized fields:\s+unknownBox/);
+
+    // Click Edit, change field to childcareExpense and amount to 4850.00, then Save & Confirm
+    const editBtn = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join('').trim() === 'Edit',
+    );
+    assert.ok(editBtn, 'Edit button must be rendered on extracted candidate');
+    await TestRenderer.act(async () => {
+      (editBtn!.props.onClick as () => void)();
+    });
+
+    const fieldSelect = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'select' && n.props.id === 'edit-field-ef-1',
+    );
+    const amountInput = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'input' && n.props.id === 'edit-amount-ef-1',
+    );
+    assert.ok(fieldSelect && amountInput, 'Inline field select and amount input must render in edit mode');
+
+    await TestRenderer.act(async () => {
+      (fieldSelect!.props.onChange as (e: { target: { value: string } }) => void)({
+        target: { value: 'childcareExpense' },
+      });
+      (amountInput!.props.onChange as (e: { target: { value: string } }) => void)({
+        target: { value: '4850.00' },
+      });
+    });
+
+    const saveConfirmBtn = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join('').includes('Save & Confirm'),
+    );
+    assert.ok(saveConfirmBtn, 'Save & Confirm button must render in edit mode');
+    await TestRenderer.act(async () => {
+      await (saveConfirmBtn!.props.onClick as () => Promise<void>)();
+    });
+
+    const confirmCall = calls.find((c) => c.url.endsWith('/facts/confirm') && c.method === 'POST');
+    assert.ok(confirmCall, 'confirmFact POST must be sent');
+    assert.equal((confirmCall!.body as Record<string, unknown>).fieldKey, 'childcareExpense');
+    assert.equal((confirmCall!.body as Record<string, unknown>).category, 'CHILDCARE_EXPENSE');
+    assert.equal((confirmCall!.body as Record<string, unknown>).amount, '4850.00');
+
+    // Click Dismiss on candidate
+    const dismissBtn = nodes(renderer!.toJSON()).find(
+      (n) => n.type === 'button' && textOf(n).join('').trim() === 'Dismiss',
+    );
+    assert.ok(dismissBtn, 'Dismiss button must render');
+    await TestRenderer.act(async () => {
+      await (dismissBtn!.props.onClick as () => Promise<void>)();
+    });
+
+    const dismissCall = calls.find((c) => c.url.endsWith('/facts/extracted/ef-1') && c.method === 'DELETE');
+    assert.ok(dismissCall, 'dismissExtractedFact DELETE must be sent');
+
+    TestRenderer.act(() => renderer!.unmount());
+  });
 });

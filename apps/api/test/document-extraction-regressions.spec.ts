@@ -6,9 +6,18 @@ import type { CallableModel } from '../src/modules/admin/admin.service';
 import type { AiInferenceRequest } from '../src/modules/documents/extraction/ai-model-client';
 import { invokeAiModel } from '../src/modules/documents/extraction/ai-model-client';
 import { extractDeterministicDocument } from '../src/modules/documents/extraction/deterministic-parser';
-import { parseVisionExtraction } from '../src/modules/documents/extraction/vision-contract';
-import type { OcrEngine } from '../src/modules/documents/ocr/ocr-engine';
+import {
+  VISION_EXTRACTION_JSON_SCHEMA,
+  normalizeAmount,
+  parseVisionExtraction,
+} from '../src/modules/documents/extraction/vision-contract';
+import {
+  TesseractCliOcrEngine,
+  normaliseOcrText,
+  type OcrEngine,
+} from '../src/modules/documents/ocr/ocr-engine';
 import { ReceiptAiVisionService } from '../src/modules/documents/receipt-ai-vision.service';
+import { readDocumentText } from '../src/modules/documents/text/document-text';
 import { extractPdfPageImages } from '../src/modules/documents/text/pdf-images';
 import { assessTextQuality, extractPdfText } from '../src/modules/documents/text/pdf-text';
 import { buildPdf } from './support/pdf-fixture';
@@ -661,5 +670,253 @@ describe('Vision contract, routing fallback, native PDF fallback, and honest err
     assert.equal(antRes, '{"documentType":"SALARY_CERTIFICATE","fields":[]}');
     assert.equal(antCalls[0].messages[0].content[0].type, 'document');
     assert.equal(antCalls[0].messages[0].content[0].source.media_type, 'application/pdf');
+  });
+});
+
+describe('Extraction accuracy & AI routing regressions (v0.2.14)', () => {
+  test('reconstructs two-column PDF tables drawn in separate BT blocks at identical y coordinates', () => {
+    const stream = [
+      'BT /F1 11 Tf 1 0 0 1 50 740 Tm (CERTIFICAT DE REMUNERATION 2025) Tj ET',
+      'BT /F1 10 Tf 1 0 0 1 50 700 Tm (101. Remuneration brute) Tj ET',
+      'BT /F1 10 Tf 1 0 0 1 50 680 Tm (103. Cotisations sociales deductibles) Tj ET',
+      'BT /F1 10 Tf 1 0 0 1 50 660 Tm (105. Retenue d impot) Tj ET',
+      // Right-column figures emitted in a separate block at the same y coordinates
+      'BT /F1 10 Tf 1 0 0 1 440 700 Tm (82.450,00 EUR) Tj ET',
+      'BT /F1 10 Tf 1 0 0 1 440 680 Tm (9.810,25 EUR) Tj ET',
+      'BT /F1 10 Tf 1 0 0 1 440 660 Tm (15.320,00 EUR) Tj ET',
+    ].join('\n');
+
+    const pdf = Buffer.from(
+      [
+        '%PDF-1.4',
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
+        `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj`,
+        '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj',
+        'trailer << /Root 1 0 R >>',
+        '%%EOF',
+      ].join('\n'),
+      'latin1',
+    );
+
+    const extracted = extractPdfText(pdf);
+    assert.match(extracted.text, /101\. Remuneration brute 82\.450,00 EUR/);
+    assert.match(extracted.text, /103\. Cotisations sociales deductibles 9\.810,25 EUR/);
+    assert.match(extracted.text, /105\. Retenue d impot 15\.320,00 EUR/);
+
+    const parsed = extractDeterministicDocument(extracted.text, 'modele160-columns.pdf', 'TEXT_LAYER');
+    assert.equal(parsed.documentType, DocumentType.SALARY_CERTIFICATE);
+    assert.equal(parsed.structuredCodeMatch, true);
+    const byName = new Map(parsed.fields.map((f) => [f.name, f.value]));
+    assert.equal(byName.get('grossSalary'), '82450.00');
+    assert.equal(byName.get('socialSecurity'), '9810.25');
+    assert.equal(byName.get('withholdingTax'), '15320.00');
+  });
+
+  test('flags a PDF with unmapped composite Type0 font glyphs as needsOcr instead of returning truncated header text', () => {
+    // 50 chars of header in simple WinAnsi font + 40 unmapped 2-byte glyphs in Type0 font without /ToUnicode
+    const unmappedHex = '0041'.repeat(40);
+    const stream = [
+      'BT /F1 11 Tf 50 750 Td (ATTESTATION FISCALE BANQUE LUXEMBOURG 2025 - PAGE 1) Tj ET',
+      `BT /F2 11 Tf 50 700 Td <${unmappedHex}> Tj ET`,
+    ].join('\n');
+
+    const pdf = Buffer.from(
+      [
+        '%PDF-1.4',
+        '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+        '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+        '3 0 obj << /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >> endobj',
+        `4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream endobj`,
+        '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj',
+        '6 0 obj << /Type /Font /Subtype /Type0 /BaseFont /ABCDEE+Arial /Encoding /Identity-H >> endobj',
+        'trailer << /Root 1 0 R >>',
+        '%%EOF',
+      ].join('\n'),
+      'latin1',
+    );
+
+    const res = readDocumentText(pdf, 'application/pdf');
+    assert.equal(res.needsOcr, true);
+    assert.match(res.reason ?? '', /Unicode text maps/i);
+  });
+
+  test('does not misclassify French tax prose ("au cours de", "Bureau d imposition", "TVA 17%") or read dates/balances/addresses as euro amounts', () => {
+    // 1. Mortgage interest with "Bureau d'imposition", "au cours de l'année", remaining principal, rate, date, phone, and address "101, route d'Esch"
+    const mortgageText = [
+      'BCEE - Spuerkeess · 101, route d Esch, L-1470 Luxembourg · Tel: +352 621 123 456',
+      'Attestation destinee au Bureau d imposition au cours de l annee 2025',
+      'Date du releve: 31.12.2025 · Taux d interet: 3,45%',
+      'Capital restant du au 31.12.2025 : 385.000,00 EUR',
+      'Frais de dossier : 25,00 EUR',
+      'Total des interets debiteurs payes en 2025 : 4.215,80 EUR',
+    ].join('\n');
+    const mortgage = extractDeterministicDocument(mortgageText, 'attestation-spuerkeess.pdf', 'TEXT_LAYER');
+    assert.equal(mortgage.documentType, DocumentType.MORTGAGE_CERTIFICATE);
+    assert.equal(mortgage.fields.length, 1);
+    assert.equal(mortgage.fields[0].name, 'mortgageInterest');
+    assert.equal(mortgage.fields[0].value, '4215.80');
+
+    // 2. Ordinary receipt mentioning "TVA 17%" and "N° TVA LU12345678" must stay RECEIPT (invoiceExpense), never VAT_RETURN
+    const receiptText = [
+      'Menuiserie Dupont S.a r.l. · N° TVA LU12345678 · Tel +352 691 222 333',
+      'Facture N° 2025-0042 du 14.09.2025',
+      'Sous-total HT : 161,97 EUR',
+      'TVA 17,00% : 27,53 EUR',
+      'Total TTC Net a payer : 189,50 EUR',
+    ].join('\n');
+    const receipt = extractDeterministicDocument(receiptText, 'facture-artisan.pdf', 'TEXT_LAYER');
+    assert.equal(receipt.documentType, DocumentType.RECEIPT);
+    assert.equal(receipt.fields[0]?.name, 'invoiceExpense');
+    assert.equal(receipt.fields[0]?.value, '189.50');
+
+    // 3. Bauspar / Epargne-logement (Wüstenrot) ignoring contract sum & statutory cap
+    const bausparText = [
+      'Wuestenrot Bausparkasse Luxembourg',
+      'Attestation fiscale Epargne-logement (Art. 111 L.I.R.) au cours de 2025',
+      'Bausparsumme / Capital contrat : 50.000,00 EUR',
+      'Plafond maximum deductible : 1.344,00 EUR',
+      'Cotisations versees en 2025 : 1.200,00 EUR',
+    ].join('\n');
+    const bauspar = extractDeterministicDocument(bausparText, 'wuestenrot-2025.pdf', 'TEXT_LAYER');
+    assert.equal(bauspar.documentType, DocumentType.INSURANCE_CERTIFICATE);
+    assert.equal(bauspar.fields[0]?.name, 'savingsHousing');
+    assert.equal(bauspar.fields[0]?.value, '1200.00');
+
+    // 4. LRCP supplementary pension contribution (Art. 110 n° 3)
+    const lrcpText = [
+      'Certificat fiscal — Regime complementaire de pension (LRCP Art. 110 n 3)',
+      'Cotisations personnelles versees en 2025 : 1.150,00 EUR',
+    ].join('\n');
+    const lrcp = extractDeterministicDocument(lrcpText, 'lrcp-2025.pdf', 'TEXT_LAYER');
+    assert.equal(lrcp.fields[0]?.name, 'lrcp');
+    assert.equal(lrcp.fields[0]?.value, '1150.00');
+
+    // 5. Domestic help (CCSS ménage privé)
+    const domesticText = [
+      'Centre Commun de la Securite Sociale — Menage prive',
+      'Attestation annuelle Frais de domesticite 2025',
+      'Total frais de domesticite payes : 3.640,00 EUR',
+    ].join('\n');
+    const domestic = extractDeterministicDocument(domesticText, 'ccss-menage-2025.pdf', 'TEXT_LAYER');
+    assert.equal(domestic.fields[0]?.name, 'domesticServiceExpense');
+    assert.equal(domestic.fields[0]?.value, '3640.00');
+
+    // 6. Bank dividend statement
+    const dividendText = [
+      'Banque de Luxembourg — Revenus de capitaux mobiliers 2025',
+      'Dividendes bruts percus : 2.840,00 EUR',
+    ].join('\n');
+    const dividend = extractDeterministicDocument(dividendText, 'banque-dividendes.pdf', 'TEXT_LAYER');
+    assert.equal(dividend.fields[0]?.name, 'qualifyingDividend');
+    assert.equal(dividend.fields[0]?.value, '2840.00');
+  });
+
+  test('VISION_EXTRACTION_JSON_SCHEMA enforces enums and normalizeAmount ignores trailing years/rates/box codes', () => {
+    const schema = VISION_EXTRACTION_JSON_SCHEMA.json_schema.schema;
+    assert.ok(Array.isArray(schema.properties.documentType.enum));
+    assert.ok(schema.properties.documentType.enum.includes('SALARY_CERTIFICATE'));
+    assert.ok(Array.isArray(schema.properties.fields.items.properties.name.enum));
+    assert.ok(schema.properties.fields.items.properties.name.enum.includes('savingsHousing'));
+
+    assert.equal(normalizeAmount('1 234,56 EUR (2025)'), '1234.56');
+    assert.equal(normalizeAmount('EUR 450.00 (TVA 17%)'), '450.00');
+    assert.equal(normalizeAmount('101: 76800.00'), '76800.00');
+  });
+
+  test('heuristic non-coded PDF still invokes configured HTTP TEXT model instead of being hijacked by regex, and vision calls pass imageDetail high', async () => {
+    const textModel = makeCallableModel({
+      id: 'mdl-lmstudio-text',
+      displayName: 'LM Studio Text',
+      providerType: 'LOCAL',
+      capabilities: ['TEXT'],
+      endpointUrl: 'http://127.0.0.1:1234/v1',
+    });
+    const visionModel = makeCallableModel({
+      id: 'mdl-lmstudio-vision',
+      displayName: 'LM Studio Vision',
+      providerType: 'LOCAL',
+      capabilities: ['VISION'],
+      endpointUrl: 'http://127.0.0.1:1234/v1',
+    });
+
+    const requests: AiInferenceRequest[] = [];
+    const service = new ReceiptAiVisionService(
+      makeAdminStub(
+        [
+          makeRoute('document.extract.mortgage_certificate', textModel.id),
+          makeRoute('document.ocr.receipt_scan', visionModel.id),
+        ],
+        [textModel, visionModel],
+      ),
+      unconfiguredOcr,
+      async (req) => {
+        requests.push(req);
+        if (req.images?.length) {
+          return JSON.stringify({
+            documentType: 'CHILDCARE_INVOICE',
+            confidence: 0.96,
+            snippet: 'Participation parentale 4850.00 EUR',
+            fields: [{ name: 'childcareExpense', value: '4850.00', confidence: 0.96, snippet: '4850.00 EUR' }],
+          });
+        }
+        return JSON.stringify({
+          documentType: 'MORTGAGE_CERTIFICATE',
+          confidence: 0.95,
+          snippet: 'Intérêts débiteurs 4215.80 EUR',
+          fields: [{ name: 'mortgageInterest', value: '4215.80', confidence: 0.95, snippet: '4215.80 EUR' }],
+        });
+      },
+    );
+
+    // Non-coded mortgage PDF: previously local parser returned immediately without invoking the configured TEXT model.
+    const mortgagePdf = buildPdf([
+      'Attestation bancaire pret immobilier 2025',
+      'Interets debiteurs payes: 4.215,80 EUR',
+    ]);
+    const pdfRes = await service.processReceiptOrDocument(mortgagePdf, 'mortgage.pdf', 'application/pdf');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].model.id, textModel.id);
+    assert.equal(pdfRes.modelUsed, 'LM Studio Text');
+    assert.equal(pdfRes.fields[0]?.value, '4215.80');
+
+    // Vision image call passes imageDetail: 'high'
+    const imgRes = await service.processReceiptOrDocument(makeFakeJpeg('creche'), 'creche.jpg', 'image/jpeg');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].imageDetail, 'high');
+    assert.equal(imgRes.modelUsed, 'LM Studio Vision');
+  });
+
+  test('TesseractCliOcrEngine retries with PSM 3 when PSM 6 returns empty, and normaliseOcrText strips isolated pipe borders', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocr-retry-'));
+    const bin = path.join(dir, 'tesseract.exe');
+    fs.writeFileSync(bin, 'stub');
+
+    const psmSequence: string[] = [];
+    try {
+      const engine = new TesseractCliOcrEngine({
+        binaryPath: bin,
+        tmpRoot: dir,
+        runner: async (_cmd, args) => {
+          const psmIdx = args.indexOf('--psm');
+          const psm = psmIdx >= 0 ? args[psmIdx + 1] : '';
+          psmSequence.push(psm);
+          const outText = psm === '6' ? '   \n' : '| 105. Retenue d impot | 13 950,00 EUR |';
+          fs.writeFileSync(`${args[1]}.txt`, outText, 'utf8');
+          return { code: 0, stderr: '' };
+        },
+      });
+      const res = await engine.recognize(Buffer.from([0x89, 0x50, 0x4e, 0x47]), 'image/png');
+      assert.deepEqual(psmSequence, ['6', '3']);
+      assert.equal(res.status, 'TEXT');
+      assert.equal(res.text, '105. Retenue d impot 13 950,00 EUR');
+      assert.equal(normaliseOcrText('| 76800.00 |'), '76800.00');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

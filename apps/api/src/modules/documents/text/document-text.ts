@@ -95,7 +95,11 @@ export function readDocumentText(buffer: Buffer, mimeType: string): DocumentText
       encrypted: pdf.encrypted,
     };
 
-    if (!quality.looksLikeScan) {
+    const unmapped = pdf.unmappedGlyphs ?? 0;
+    const mapped = pdf.mappedGlyphs ?? 0;
+    const brokenFontEncoding = unmapped >= 20 && unmapped > mapped * 0.35;
+
+    if (!quality.looksLikeScan && !brokenFontEncoding) {
       return {
         text: pdf.text,
         source: 'TEXT_LAYER',
@@ -109,8 +113,8 @@ export function readDocumentText(buffer: Buffer, mimeType: string): DocumentText
     // No embedded-text fallback here on purpose. A PDF's own object syntax is
     // text — "/Type /Page /Parent 2 0 R" passes every printable-character test —
     // so treating a long run of it as an OCR sidecar fed the parser the file's
-    // internals. If the text layer yielded nothing, this is a scan, and the
-    // caller renders its page images instead.
+    // internals. If the text layer yielded nothing (or its fonts lacked Unicode
+    // maps so numbers were dropped), this must go through vision/OCR instead.
     return {
       text: '',
       source: 'NONE',
@@ -118,7 +122,9 @@ export function readDocumentText(buffer: Buffer, mimeType: string): DocumentText
       needsOcr: true,
       reason: pdf.encrypted
         ? 'This PDF is encrypted, so its text cannot be read. Enter the figures manually or upload an unprotected copy.'
-        : 'This PDF has no text layer — it is a scan. Configure an OCR engine (OCR_TESSERACT_PATH) or a vision model, or enter the figures manually.',
+        : brokenFontEncoding
+          ? 'This PDF uses embedded fonts without Unicode text maps (figures could not be decoded safely from the text layer). Use a vision/OCR model or upload a clean screenshot.'
+          : 'This PDF has no text layer — it is a scan. Configure an OCR engine (OCR_TESSERACT_PATH) or a vision model, or enter the figures manually.',
       detail,
     };
   }

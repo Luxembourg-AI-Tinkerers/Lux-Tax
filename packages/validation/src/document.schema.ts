@@ -21,3 +21,12 @@ export const uploadDocumentSchema = z.object({
 });
 
 export type UploadDocumentInput = z.infer<typeof uploadDocumentSchema>;
+
+export const reextractDocumentSchema = z
+  .object({
+    documentType: z.nativeEnum(DocumentType).optional(),
+    preferAiModel: z.boolean().optional(),
+  })
+  .optional();
+
+export type ReextractDocumentInput = z.infer<typeof reextractDocumentSchema>;

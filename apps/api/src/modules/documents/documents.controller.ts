@@ -16,7 +16,11 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HouseholdGuard } from '../../common/guards/household.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { uploadDocumentSchema, formatZodValidationError } from '@luxtax/validation';
+import {
+  uploadDocumentSchema,
+  reextractDocumentSchema,
+  formatZodValidationError,
+} from '@luxtax/validation';
 import { DocumentDto, DocumentVisibility, HouseholdRole } from '@luxtax/contracts';
 import { FastifyRequest } from 'fastify';
 
@@ -84,9 +88,20 @@ export class DocumentsController {
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
     @Param('documentId', ParseUUIDPipe) documentId: string,
     @CurrentUser('id') userId: string,
+    @Body() body: any,
     @Req() req: FastifyRequest,
   ): Promise<DocumentDto> {
-    return this.documentsService.reextractDocument(workspaceId, documentId, userId, req.ip);
+    const parseResult = reextractDocumentSchema.safeParse(body);
+    if (!parseResult.success) {
+      throw new BadRequestException(formatZodValidationError(parseResult.error, 'Validation failed'));
+    }
+    return this.documentsService.reextractDocument(
+      workspaceId,
+      documentId,
+      userId,
+      req.ip,
+      parseResult.data ?? {},
+    );
   }
 
   @Roles(HouseholdRole.PRIMARY_FILER, HouseholdRole.CO_FILER)
